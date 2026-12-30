@@ -159,13 +159,30 @@ def _extract_json(text: str) -> dict[str, Any]:
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
         cleaned = re.sub(r"\s*```$", "", cleaned)
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        m = re.search(r"\{.*\}", cleaned, re.DOTALL)
-        if m:
-            return json.loads(m.group(0))
-        raise
+
+    candidates = [cleaned]
+    no_trailing = re.sub(r",(\s*[}\]])", r"\1", cleaned)
+    if no_trailing != cleaned:
+        candidates.append(no_trailing)
+
+    m = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    if m:
+        extracted = m.group(0)
+        candidates.append(extracted)
+        extracted_no_trailing = re.sub(r",(\s*[}\]])", r"\1", extracted)
+        if extracted_no_trailing != extracted:
+            candidates.append(extracted_no_trailing)
+
+    last_err: Exception | None = None
+    for cand in candidates:
+        for strict in (True, False):
+            try:
+                parsed = json.loads(cand, strict=strict)
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError as e:
+                last_err = e
+    raise last_err if last_err else json.JSONDecodeError("Unable to extract JSON object", cleaned, 0)
 
 
 def _call_deepseek(
@@ -173,6 +190,7 @@ def _call_deepseek(
     system_prompt: str,
     user_content: str,
     label: str,
+    retries: int = 2,
 ) -> tuple[dict[str, Any], int, int]:
     body = json.dumps(
         {
@@ -188,37 +206,53 @@ def _call_deepseek(
         ensure_ascii=False,
     ).encode("utf-8")
 
-    req = urllib.request.Request(
-        config.DEEPSEEK_API_URL,
-        data=body,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        },
-    )
-
-    try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            resp_data = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        err_msg = f"HTTP {e.code}"
+    last_err: Exception | None = None
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(
+            config.DEEPSEEK_API_URL,
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+        )
         try:
-            err_json = json.loads(e.read().decode("utf-8"))
-            err_msg = f"HTTP {e.code}: {err_json.get('error', {}).get('message', '')[:120]}"
-        except Exception:
-            pass
-        raise RuntimeError(f"DeepSeek[{label}] failed ({err_msg})") from None
-
-    choices = resp_data.get("choices") or []
-    content = (choices[0].get("message") or {}).get("content", "") if choices else ""
-    finish = choices[0].get("finish_reason", "") if choices else ""
-    usage = resp_data.get("usage") or {}
-    p_tok = int(usage.get("prompt_tokens") or 0)
-    c_tok = int(usage.get("completion_tokens") or 0)
-    est = (p_tok * 2.0 + c_tok * 8.0) / 1_000_000.0
-    print(f"[DeepSeek:{label}] OK | finish={finish} | tokens={p_tok}+{c_tok}={p_tok+c_tok} | est≈¥{est:.4f}")
-    return _extract_json(content), p_tok, c_tok
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                resp_data = json.loads(resp.read().decode("utf-8"))
+            choices = resp_data.get("choices") or []
+            content = (choices[0].get("message") or {}).get("content", "") if choices else ""
+            finish = choices[0].get("finish_reason", "") if choices else ""
+            usage = resp_data.get("usage") or {}
+            p_tok = int(usage.get("prompt_tokens") or 0)
+            c_tok = int(usage.get("completion_tokens") or 0)
+            parsed = _extract_json(content)
+            est = (p_tok * 2.0 + c_tok * 8.0) / 1_000_000.0
+            print(f"[DeepSeek:{label}] OK | finish={finish} | tokens={p_tok}+{c_tok}={p_tok+c_tok} | est≈¥{est:.4f}")
+            return parsed, p_tok, c_tok
+        except urllib.error.HTTPError as e:
+            err_msg = f"HTTP {e.code}"
+            try:
+                err_json = json.loads(e.read().decode("utf-8"))
+                err_msg = f"HTTP {e.code}: {err_json.get('error', {}).get('message', '')[:120]}"
+            except Exception:
+                pass
+            rt_err = RuntimeError(f"DeepSeek[{label}] failed ({err_msg})")
+            is_transient = e.code == 429 or e.code >= 500
+            last_err = rt_err
+            if is_transient and attempt < retries:
+                print(f"[DeepSeek:{label}] retry {attempt+1}/{retries} (HTTP {e.code})")
+                time.sleep(2)
+                continue
+            raise rt_err from None
+        except (json.JSONDecodeError, urllib.error.URLError, TimeoutError) as e:
+            last_err = e
+            if attempt < retries:
+                print(f"[DeepSeek:{label}] retry {attempt+1}/{retries} ({type(e).__name__})")
+                time.sleep(2)
+                continue
+            raise
+    raise last_err if last_err else RuntimeError(f"DeepSeek[{label}] failed")
 
 
 def _pack_maritime_split(
@@ -522,11 +556,26 @@ def summarize(raw: dict[str, Any]) -> dict[str, Any]:
         raw_bloggers_merged: list[dict[str, Any]] = []
         total_p += mrp + mfp + fp_t + pp_t + ap_t
         total_c += mrc + mfc + fc_t + pc_t + ac_t
-        for bf in blogger_futures:
-            b_parsed, bp_t, bc_t = bf.result()
-            total_p += bp_t
-            total_c += bc_t
-            raw_bloggers_merged.extend(b_parsed.get("bloggers") or [])
+        for ci, bf in enumerate(blogger_futures, 1):
+            try:
+                b_parsed, bp_t, bc_t = bf.result()
+                total_p += bp_t
+                total_c += bc_t
+                raw_bloggers_merged.extend(b_parsed.get("bloggers") or [])
+            except Exception as e:
+                print(f"[DeepSeek:bloggers_{ci}] FAILED after retries ({type(e).__name__}), keeping raw fallback for batch")
+                for item in blogger_chunks[ci - 1]:
+                    iid = str(item.get("id") or "")
+                    orig = index_map.get(iid) or {}
+                    desc = str(orig.get("description") or "").strip()
+                    raw_bloggers_merged.append(
+                        {
+                            "id": iid,
+                            "takeaway": (desc[:45] + "…") if len(desc) > 45 else (desc or "点击查看原文"),
+                            "detail": desc or "（该批次AI提纯临时失败，已保留原始简介，请点击查看原文。）",
+                            "worth_watching": "了解即可",
+                        }
+                    )
 
     maritime_hydrated = {
         "roro_auto": _hydrate_news(mr_parsed.get("roro_auto") or [], index_map),
