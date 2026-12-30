@@ -256,23 +256,53 @@ def fetch_wscn_lives() -> list[dict[str, Any]]:
     return items
 
 
-def fetch_cls_telegraph() -> list[dict[str, Any]]:
-    cfg = config.VERTICAL_FEEDS["cls_telegraph"]
+def fetch_wscn_articles() -> list[dict[str, Any]]:
+    cfg = config.VERTICAL_FEEDS["wscn_articles"]
     data = json.loads(_http_get(cfg["url"]).decode("utf-8"))
-    raw_items = data.get("items") or []
+    raw_items = data.get("data", {}).get("items") or []
     items = []
-    for it in raw_items[:20]:
-        title = _clean_text(it.get("title"), 180)
+    for it in raw_items:
+        res = it.get("resource") or {}
+        title = _clean_text(res.get("title"), 120)
         if not title:
             continue
-        url = it.get("url") or "https://www.cls.cn/telegraph"
+        summary = _clean_text(res.get("content_short") or res.get("content_text") or res.get("subtitle") or title, 600)
+        ts = res.get("display_time") or 0
+        pub_date = dt.datetime.fromtimestamp(ts, tz=CST).strftime("%Y-%m-%d") if ts else ""
+        uri = res.get("uri") or "https://wallstreetcn.com/news/global"
         items.append(
             {
                 "title": title,
-                "summary": title,
-                "url": url,
+                "summary": summary,
+                "url": uri,
                 "source": cfg["name"],
-                "pub_date": dt.datetime.now(CST).strftime("%Y-%m-%d"),
+                "pub_date": pub_date,
+                "pub_ts": float(ts),
+            }
+        )
+    return items
+
+
+def fetch_newsnow(source_id: str, source_name: str, limit: int = 18) -> list[dict[str, Any]]:
+    url = f"https://newsnow.busiyi.world/api/s?id={urllib.parse.quote(source_id)}"
+    data = json.loads(_http_get(url).decode("utf-8"))
+    raw_items = data.get("items") or []
+    items = []
+    today = dt.datetime.now(CST).strftime("%Y-%m-%d")
+    for it in raw_items[:limit]:
+        title = _clean_text(it.get("title"), 180)
+        if not title:
+            continue
+        extra = it.get("extra") or {}
+        hover = _clean_text(extra.get("hover") if isinstance(extra, dict) else "", 400)
+        item_url = it.get("url") or ""
+        items.append(
+            {
+                "title": title,
+                "summary": hover or title,
+                "url": item_url,
+                "source": source_name,
+                "pub_date": today,
                 "pub_ts": 0.0,
             }
         )
@@ -400,7 +430,7 @@ def fetch_bili_bloggers(bloggers: list[dict[str, Any]]) -> tuple[list[dict[str, 
             matched = [v for v in results if int(v.get("mid") or 0) == mid]
             matched.sort(key=lambda v: int(v.get("pubdate") or 0), reverse=True)
             recent = [v for v in matched if int(v.get("pubdate") or 0) >= cutoff_ts]
-            chosen = (recent if recent else matched)[: config.MAX_VIDEOS_PER_BLOGGER]
+            chosen = recent[: config.MAX_VIDEOS_PER_BLOGGER] if recent else matched[:1]
             for v in chosen:
                 pub_ts = int(v.get("pubdate") or 0)
                 pub_date = dt.datetime.fromtimestamp(pub_ts, tz=CST).strftime("%Y-%m-%d") if pub_ts else ""
@@ -439,20 +469,84 @@ def fetch_bili_bloggers(bloggers: list[dict[str, Any]]) -> tuple[list[dict[str, 
 
     collected.sort(key=lambda x: x.get("pub_ts", 0), reverse=True)
 
-    # Enrich only the top 16 candidate videos (prioritize recent 72h, then unique bloggers)
-    recent_cand = [x for x in collected if x.get("is_recent_72h")]
-    older_cand = [x for x in collected if not x.get("is_recent_72h")]
-    seen_older: set[str] = set()
-    older_uniq = []
-    for x in older_cand:
-        if x["name"] in seen_older:
-            continue
-        seen_older.add(x["name"])
-        older_uniq.append(x)
-    to_enrich = (recent_cand + older_uniq)[:16]
+    # Enrich ALL 72h recent videos PLUS 1 newest video of every remaining tracked blogger
+    seen_names: set[str] = set()
+    to_enrich: list[dict[str, Any]] = []
+    for x in collected:
+        nm = x["name"]
+        if x.get("is_recent_72h") or nm not in seen_names:
+            to_enrich.append(x)
+            seen_names.add(nm)
     for item in to_enrich:
         _enrich_bili_video(item, headers)
-        time.sleep(0.2)
+        time.sleep(0.12)
+
+    return collected, ok_count, err_count
+
+
+def _norm_title(title: str) -> str:
+    t = re.sub(r"\s*[-|｜_—]\s*[^-|｜_—]{1,18}$", "", title or "").strip()
+    t = re.sub(r"[\W_]+", "", t.lower())
+    return t
+
+
+def fetch_web_bloggers(web_bloggers: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int, int]:
+    now_ts = time.time()
+    cutoff_72h = now_ts - config.BLOGGER_RECENT_HOURS * 3600
+    cutoff_fallback = now_ts - config.BLOGGER_FALLBACK_DAYS * 86400
+    collected: list[dict[str, Any]] = []
+    ok_count = 0
+    err_count = 0
+
+    for b in web_bloggers:
+        name = b["name"]
+        rss_url = config._google_news_rss(b["query"], zh=True)
+        try:
+            items = _fetch_rss_retry(rss_url, name, limit=15, retries=2)
+        except Exception:
+            err_count += 1
+            continue
+
+        items.sort(key=lambda x: float(x.get("pub_ts") or 0), reverse=True)
+        seen_titles: set[str] = set()
+        kept: list[dict[str, Any]] = []
+        for it in items:
+            pub_ts = int(it.get("pub_ts") or 0)
+            if pub_ts and pub_ts < cutoff_fallback:
+                continue
+            raw_title = str(it.get("title") or "").strip()
+            if "股票期权和价格" in raw_title or str(it.get("source") or "").lower() == "moomoo":
+                continue
+            nt = _norm_title(raw_title)
+            if not raw_title or (nt and nt in seen_titles):
+                continue
+            seen_titles.add(nt)
+            kept.append(
+                {
+                    "name": name,
+                    "category": b.get("category", ""),
+                    "platform": b.get("platform", "研报图文同步"),
+                    "title": raw_title,
+                    "description": it.get("summary", "") or raw_title,
+                    "pub_date": it.get("pub_date", ""),
+                    "pub_ts": pub_ts,
+                    "is_recent_72h": pub_ts >= cutoff_72h,
+                    "play": 0,
+                    "play_str": "",
+                    "cid": 0,
+                    "duration_sec": 0,
+                    "duration_str": "",
+                    "tags": [],
+                    "pinned_comment": "",
+                    "hot_comments": [],
+                    "url": it.get("url", ""),
+                }
+            )
+            if len(kept) >= config.MAX_VIDEOS_PER_BLOGGER:
+                break
+        collected.extend(kept)
+        ok_count += 1
+        time.sleep(0.3)
 
     return collected, ok_count, err_count
 
@@ -477,7 +571,7 @@ def fetch_youtube_bloggers(bloggers: list[dict[str, Any]]) -> tuple[list[dict[st
             err_count += 1
             continue
         recent = [x for x in items if x.get("pub_ts", 0) >= cutoff_ts]
-        chosen = (recent if recent else items)[: config.MAX_VIDEOS_PER_BLOGGER]
+        chosen = recent[: config.MAX_VIDEOS_PER_BLOGGER] if recent else items[:1]
         for it in chosen:
             collected.append(
                 {
@@ -582,16 +676,30 @@ def collect_all() -> dict[str, Any]:
     try:
         rows = fetch_wscn_lives()
         vertical_finance.extend(rows)
-        status.append(f"OK vertical:wscn={len(rows)}")
+        status.append(f"OK vertical:wscn_lives={len(rows)}")
     except Exception as e:
-        status.append(f"FAIL vertical:wscn ({type(e).__name__})")
+        status.append(f"FAIL vertical:wscn_lives ({type(e).__name__})")
 
     try:
-        rows = fetch_cls_telegraph()
+        rows = fetch_wscn_articles()
         vertical_finance.extend(rows)
-        status.append(f"OK vertical:cls={len(rows)}")
+        status.append(f"OK vertical:wscn_articles={len(rows)}")
     except Exception as e:
-        status.append(f"FAIL vertical:cls ({type(e).__name__})")
+        status.append(f"FAIL vertical:wscn_articles ({type(e).__name__})")
+
+    for nn in config.VERTICAL_FEEDS["newsnow"]:
+        try:
+            rows = fetch_newsnow(nn["id"], nn["name"], limit=nn["limit"])
+            if nn["category"] == "finance":
+                vertical_finance.extend(rows)
+            elif nn["category"] == "politics":
+                vertical_politics.extend(rows)
+            else:
+                vertical_ai.extend(rows)
+            status.append(f"OK vertical:{nn['name']}={len(rows)}")
+        except Exception as e:
+            status.append(f"FAIL vertical:{nn['name']} ({type(e).__name__})")
+        time.sleep(0.25)
 
     for feed in config.VERTICAL_FEEDS["rss"]:
         try:
@@ -607,10 +715,10 @@ def collect_all() -> dict[str, Any]:
             status.append(f"FAIL vertical:{feed['name']} ({type(e).__name__})")
         time.sleep(0.3)
 
-    # 3b. Enrich up to 14 direct maritime/AI articles whose RSS snippet is short
+    # 3b. Enrich up to 18 direct maritime/finance/politics/AI articles whose RSS snippet is short
     enriched_articles = 0
-    for item in maritime_items + vertical_ai:
-        if enriched_articles >= 14:
+    for item in maritime_items + vertical_finance[:10] + vertical_politics[:10] + vertical_ai[:12]:
+        if enriched_articles >= 18:
             break
         u = str(item.get("url") or "")
         if "news.google.com" in u or len(str(item.get("summary") or "")) >= 600:
@@ -621,14 +729,28 @@ def collect_all() -> dict[str, Any]:
             enriched_articles += 1
     status.append(f"OK enrich_articles={enriched_articles}")
 
-    # 4. Bloggers
+    # 4. Bloggers (Bilibili -> YouTube -> Web synced mirrors)
     bili_updates, bili_ok, bili_err = fetch_bili_bloggers(config.BILIBILI_BLOGGERS)
     status.append(f"OK bloggers:bilibili={bili_ok}/{len(config.BILIBILI_BLOGGERS)} (err={bili_err}, videos={len(bili_updates)})")
 
     yt_updates, yt_ok, yt_err = fetch_youtube_bloggers(config.YOUTUBE_BLOGGERS)
     status.append(f"OK bloggers:youtube={yt_ok}/{len(config.YOUTUBE_BLOGGERS)} (err={yt_err}, videos={len(yt_updates)})")
 
-    all_blogger_updates = sorted(bili_updates + yt_updates, key=lambda x: x.get("pub_ts", 0), reverse=True)
+    web_updates, web_ok, web_err = fetch_web_bloggers(config.WEB_BLOGGERS)
+    status.append(f"OK bloggers:web={web_ok}/{len(config.WEB_BLOGGERS)} (err={web_err}, items={len(web_updates)})")
+
+    # Deduplicate same (blogger name, normalized title), preferring Bilibili over YouTube/web
+    deduped_bloggers: list[dict[str, Any]] = []
+    seen_b_keys: set[tuple[str, str]] = set()
+    for item in bili_updates + yt_updates + web_updates:
+        key = (str(item.get("name") or ""), _norm_title(str(item.get("title") or "")))
+        if key[1] and key in seen_b_keys:
+            continue
+        if key[1]:
+            seen_b_keys.add(key)
+        deduped_bloggers.append(item)
+
+    all_blogger_updates = sorted(deduped_bloggers, key=lambda x: x.get("pub_ts", 0), reverse=True)
 
     return {
         "generated_at": now_cst.strftime("%Y-%m-%d %H:%M CST"),

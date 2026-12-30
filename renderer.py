@@ -98,13 +98,23 @@ def _render_bloggers(items: list[dict[str, Any]]) -> str:
         meta_extras = " · ".join(x for x in (pub, dur, play) if x)
         meta_extras_html = f'<span class="b-date">· {meta_extras}</span>' if meta_extras else ""
         t_src = str(b.get("transcript_source") or "meta")
-        t_map = {
-            "asr": ("🎙️ 音频原话转写", "ts-rich"),
-            "bili_sub": ("📝 B站官方字幕", "ts-rich"),
-            "yt_sub": ("📝 YouTube原文字幕", "ts-rich"),
-        }
-        t_label, t_cls = t_map.get(t_src, ("💬 简介与热评", "ts-meta"))
+        if plat == "研报图文同步":
+            t_label, t_cls = "📰 研报图文", "ts-rich"
+            ext_label, drawer_label = "查看原文 ↗", "打开原文阅读全文 ↗"
+        else:
+            t_map = {
+                "asr": ("🎙️ 音频原话转写", "ts-rich"),
+                "bili_sub": ("📝 B站官方字幕", "ts-rich"),
+                "yt_sub": ("📝 YouTube原文字幕", "ts-rich"),
+            }
+            t_label, t_cls = t_map.get(t_src, ("💬 简介与热评", "ts-meta"))
+            ext_label, drawer_label = "去观看 ↗", f"打开 {plat} 观看原视频 ↗"
         t_badge_html = f'<span class="t-badge {t_cls}">{t_label}</span>'
+        fresh_html = (
+            '<span class="fresh-badge fresh-new">🆕 72h新更</span>'
+            if b.get("is_recent_72h")
+            else '<span class="fresh-badge fresh-old">📌 近期最新</span>'
+        )
         takeaway = _esc(b.get("takeaway", ""))
         detail_html = _render_detail_paragraphs(b.get("detail", "") or b.get("takeaway", ""))
         worth = str(b.get("worth_watching", "了解即可"))
@@ -117,6 +127,7 @@ def _render_bloggers(items: list[dict[str, Any]]) -> str:
     <span class="b-name">{name}</span>
     <span class="b-badge">{plat} · {cat}</span>
     {t_badge_html}
+    {fresh_html}
     {meta_extras_html}
     <span class="b-worth {worth_cls}">{_esc(worth)}</span>
   </div>
@@ -125,11 +136,11 @@ def _render_bloggers(items: list[dict[str, Any]]) -> str:
   <details class="card-details">
     <summary class="detail-trigger">
       <span class="trigger-text"><span class="lbl-closed">展开内容看点</span><span class="lbl-open">收起内容看点</span> <span class="chev">▾</span></span>
-      <a class="ext-link" href="{url}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">去观看 ↗</a>
+      <a class="ext-link" href="{url}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">{ext_label}</a>
     </summary>
     <div class="detail-drawer">
       {detail_html}
-      <div class="drawer-foot"><a href="{url}" target="_blank" rel="noopener noreferrer">打开 {plat} 观看原视频 ↗</a></div>
+      <div class="drawer-foot"><a href="{url}" target="_blank" rel="noopener noreferrer">{drawer_label}</a></div>
     </div>
   </details>
 </article>"""
@@ -171,15 +182,22 @@ def build_html(briefing: dict[str, Any], is_archive: bool = False) -> str:
     headline_html = "\n".join(f"<li>{_esc(h)}</li>" for h in headlines)
 
     maritime = briefing.get("maritime") or {}
-    roro_html = _render_news_cards(maritime.get("roro_auto") or [], show_tag=True)
-    freight_html = _render_news_cards(maritime.get("freight_carriers") or [], show_tag=True)
+    roro_items = maritime.get("roro_auto") or []
+    freight_items = maritime.get("freight_carriers") or []
+    roro_html = _render_news_cards(roro_items, show_tag=True)
+    freight_html = _render_news_cards(freight_items, show_tag=True)
+    m_count = len(roro_items) + len(freight_items)
 
     verticals = briefing.get("verticals") or {}
-    fin_html = _render_news_cards(verticals.get("finance") or [])
-    pol_html = _render_news_cards(verticals.get("politics") or [])
-    ai_html = _render_news_cards(verticals.get("ai_tech") or [])
+    fin_items = verticals.get("finance") or []
+    pol_items = verticals.get("politics") or []
+    ai_items = verticals.get("ai_tech") or []
+    fin_html = _render_news_cards(fin_items)
+    pol_html = _render_news_cards(pol_items)
+    ai_html = _render_news_cards(ai_items)
 
-    bloggers_html = _render_bloggers(briefing.get("bloggers") or [])
+    blogger_items = briefing.get("bloggers") or []
+    bloggers_html = _render_bloggers(blogger_items)
 
     hot = briefing.get("hot_lists") or {}
     hot_html = "\n".join(
@@ -376,6 +394,10 @@ def build_html(briefing: dict[str, Any], is_archive: bool = False) -> str:
   .ts-rich {{ background: #e0f2fe; color: #075985; }}
   .ts-meta {{ background: var(--surface-soft); color: var(--muted); font-weight: 500; }}
   [data-theme="dark"] .ts-rich {{ background: #0c4a6e; color: #bae6fd; }}
+  .fresh-badge {{ font-size: 11px; padding: 1px 6px; border-radius: 6px; }}
+  .fresh-new {{ background: #fef2f2; color: #b91c1c; font-weight: 600; }}
+  .fresh-old {{ background: var(--surface-soft); color: var(--muted); }}
+  [data-theme="dark"] .fresh-new {{ background: #450a0a; color: #fecaca; }}
   .b-date {{ font-size: 12px; color: var(--muted); }}
   .b-worth {{ margin-left: auto; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; }}
   .w-high {{ background: #dcfce7; color: #166534; }}
@@ -518,18 +540,18 @@ def build_html(briefing: dict[str, Any], is_archive: bool = False) -> str:
   <section id="maritime">
     <div class="sec-head">
       <h2>🚢 海运垂直专栏</h2>
-      <span>汽车出口 · 滚装船 · 货代 · 主流船公司</span>
+      <span>汽车出口 · 滚装船 · 货代 · 主流船公司 · 共 {m_count} 条</span>
     </div>
-    <div class="sub-title">滚装船（PCTC / Ro-Ro）与汽车出口</div>
+    <div class="sub-title">滚装船（PCTC / Ro-Ro）与汽车出口（{len(roro_items)} 条）</div>
     {roro_html}
-    <div class="sub-title">货代运价与主流船公司动态</div>
+    <div class="sub-title">货代运价与主流船公司动态（{len(freight_items)} 条）</div>
     {freight_html}
   </section>
 
   <section id="finance">
     <div class="sec-head">
       <h2>💰 财经金融精选</h2>
-      <span>宏观 · 市场 · 行业（已过滤八卦水文）</span>
+      <span>华尔街见闻 · 财联社 · 格隆汇 · 金十 · 宏观 · 共 {len(fin_items)} 条</span>
     </div>
     {fin_html}
   </section>
@@ -537,7 +559,7 @@ def build_html(briefing: dict[str, Any], is_archive: bool = False) -> str:
   <section id="politics">
     <div class="sec-head">
       <h2>🌍 时政与国际局势</h2>
-      <span>地缘 · 外交 · 政策动态</span>
+      <span>联合早报 · 澎湃 · 参考消息 · BBC中文 · DW中文 · 共 {len(pol_items)} 条</span>
     </div>
     {pol_html}
   </section>
@@ -545,7 +567,7 @@ def build_html(briefing: dict[str, Any], is_archive: bool = False) -> str:
   <section id="ai">
     <div class="sec-head">
       <h2>🤖 AI 与科技前沿</h2>
-      <span>大模型 · 产品 · 工程落地</span>
+      <span>量子位 · IT之家 · TechCrunch · The Verge · HN · 共 {len(ai_items)} 条</span>
     </div>
     {ai_html}
   </section>
@@ -553,7 +575,7 @@ def build_html(briefing: dict[str, Any], is_archive: bool = False) -> str:
   <section id="bloggers">
     <div class="sec-head">
       <h2>🎬 关注博主最新动态</h2>
-      <span>B站 / YouTube 自动追踪 · 看点拆解</span>
+      <span>共 {len(blogger_items)} 条动态 · 近72h全量收录，不设上限</span>
     </div>
     {bloggers_html}
   </section>

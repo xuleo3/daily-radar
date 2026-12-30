@@ -10,6 +10,7 @@ No secrets are ever printed or logged.
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -36,6 +38,7 @@ _WBI_MIXIN_TAB = [
     36, 20, 34, 44, 52,
 ]
 _wbi_cache: str | None = None
+_wbi_lock = threading.Lock()
 
 _SUPPORTED_AUDIO_EXTS = {".mp3", ".m4a", ".wav", ".ogg", ".webm", ".mp4", ".flac"}
 
@@ -111,27 +114,44 @@ def _fetch_youtube_subs(url: str) -> str:
             return ""
 
 
-def _download_audio(url: str, tmpdir: pathlib.Path) -> pathlib.Path | None:
+def _download_audio(url: str, tmpdir: pathlib.Path) -> tuple[pathlib.Path | None, str]:
     yt_dlp = shutil.which("yt-dlp")
     if not yt_dlp or not url:
-        return None
+        return None, "no_ytdlp"
     cmd = [
         yt_dlp,
         "--no-playlist",
         "--socket-timeout", "15",
         "--retries", "1",
-        "-f", "ba[ext=m4a][filesize<24M]/ba[filesize<24M]/worstaudio[filesize<24M]/worstaudio/ba",
+        "--user-agent", config.USER_AGENT,
+    ]
+    if "bilibili.com" in url:
+        cmd.extend(["--add-headers", "Referer:https://www.bilibili.com/"])
+    cmd.extend([
+        "-f", "ba[ext=m4a][filesize<24M]/ba[filesize<24M]/worstaudio[filesize<24M]/worstaudio/ba/worst",
         "-o", str(tmpdir / "audio.%(ext)s"),
         url,
-    ]
-    candidates: list[pathlib.Path] = []
+    ])
+    last_err = "audio_dl_failed"
     try:
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=65, check=False)
-    except Exception:
-        pass
+        proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=65, check=False)
+        if proc.stderr:
+            err_lines = [ln.strip() for ln in proc.stderr.decode("utf-8", errors="ignore").splitlines() if ln.strip()]
+            if err_lines:
+                snippet = err_lines[-1][:90]
+                if "412" in snippet:
+                    last_err = "bili_412"
+                elif "403" in snippet:
+                    last_err = "http_403"
+                else:
+                    last_err = f"dl_err:{snippet[:45]}"
+    except subprocess.TimeoutExpired:
+        last_err = "dl_timeout"
+    except Exception as e:
+        last_err = f"dl_exc:{type(e).__name__}"
     candidates = [p for p in tmpdir.glob("audio.*") if p.is_file() and p.stat().st_size > 1024]
     if not candidates:
-        return None
+        return None, last_err
     audio_path = candidates[0]
     size_mb = audio_path.stat().st_size / (1024 * 1024)
     ffmpeg = shutil.which("ffmpeg")
@@ -150,8 +170,8 @@ def _download_audio(url: str, tmpdir: pathlib.Path) -> pathlib.Path | None:
         except Exception:
             pass
     if size_mb > 24.5:
-        return None
-    return audio_path
+        return None, "audio_too_large"
+    return audio_path, ""
 
 
 def _post_asr_multipart(
@@ -207,9 +227,9 @@ def _run_route_a_asr(url: str) -> tuple[str, str]:
         return "", "no_ytdlp"
 
     with tempfile.TemporaryDirectory(prefix="radar_asr_") as tmp:
-        audio_path = _download_audio(url, pathlib.Path(tmp))
+        audio_path, dl_err = _download_audio(url, pathlib.Path(tmp))
         if not audio_path:
-            return "", "audio_dl_failed"
+            return "", dl_err
         if groq_key:
             try:
                 text = _post_asr_multipart(
@@ -233,8 +253,9 @@ def _run_route_a_asr(url: str) -> tuple[str, str]:
 
 def _get_wbi_mixin_key(headers: dict[str, str]) -> str:
     global _wbi_cache
-    if _wbi_cache:
-        return _wbi_cache
+    with _wbi_lock:
+        if _wbi_cache:
+            return _wbi_cache
     req = urllib.request.Request("https://api.bilibili.com/x/web-interface/nav", headers=headers)
     with urllib.request.urlopen(req, timeout=10) as resp:
         data = json.loads(resp.read().decode("utf-8"))
@@ -246,8 +267,10 @@ def _get_wbi_mixin_key(headers: dict[str, str]) -> str:
     raw = img_key + sub_key
     if len(raw) < 64:
         return ""
-    _wbi_cache = "".join(raw[i] for i in _WBI_MIXIN_TAB)[:32]
-    return _wbi_cache
+    key = "".join(raw[i] for i in _WBI_MIXIN_TAB)[:32]
+    with _wbi_lock:
+        _wbi_cache = key
+    return key
 
 
 def _wbi_sign(params: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
@@ -331,56 +354,59 @@ def _run_route_b_bili_sub(bvid: str, cid: int) -> tuple[str, str]:
     return "", "sub_empty"
 
 
+def _transcribe_one(b: dict[str, Any]) -> str:
+    name = b.get("name", "")
+    plat = b.get("platform", "")
+    url = b.get("url", "")
+    dur_sec = int(b.get("duration_sec") or 0)
+
+    if plat == "YouTube":
+        text = _fetch_youtube_subs(url)
+        if text:
+            b["transcript"] = text
+            b["transcript_source"] = "yt_sub"
+            return f"OK transcript:{name}[yt_sub]={len(text)} chars"
+        text, reason = _run_route_a_asr(url)
+        if text:
+            b["transcript"] = text
+            b["transcript_source"] = "asr"
+            return f"OK transcript:{name}[yt->asr]={len(text)} chars"
+        return f"FALLBACK transcript:{name}[meta] (yt_sub=empty, A={reason})"
+
+    # Bilibili: Route A (ASR) -> automatic switch to Route B (official sub) -> meta
+    reason_a = "skipped_too_long"
+    if dur_sec == 0 or dur_sec <= config.MAX_TRANSCRIBE_DURATION_SEC:
+        text_a, reason_a = _run_route_a_asr(url)
+        if text_a:
+            b["transcript"] = text_a
+            b["transcript_source"] = "asr"
+            return f"OK transcript:{name}[A:asr]={len(text_a)} chars"
+
+    text_b, reason_b = _run_route_b_bili_sub(str(b.get("bvid") or ""), int(b.get("cid") or 0))
+    if text_b:
+        b["transcript"] = text_b
+        b["transcript_source"] = "bili_sub"
+        return f"OK transcript:{name}[A({reason_a})->B:bili_sub]={len(text_b)} chars"
+    return f"FALLBACK transcript:{name}[meta] (A={reason_a}, B={reason_b})"
+
+
 def enrich_transcripts(bloggers: list[dict[str, Any]]) -> list[str]:
-    """Enrich top recent blogger videos with real spoken transcripts via cascade."""
-    logs: list[str] = []
-    # Default all bloggers to metadata source
+    """Enrich ALL recent 72h blogger videos (no per-blogger dedup) via cascade."""
     for b in bloggers:
         b.setdefault("transcript", "")
         b.setdefault("transcript_source", "meta")
 
-    recent = [b for b in bloggers if b.get("is_recent_72h")]
-    older = [b for b in bloggers if not b.get("is_recent_72h")]
-    targets = (recent + older)[: config.MAX_TRANSCRIBE_VIDEOS]
+    targets = [
+        b
+        for b in bloggers
+        if b.get("is_recent_72h") and b.get("platform") != "研报图文同步"
+    ][: config.MAX_TRANSCRIBE_VIDEOS]
 
-    for b in targets:
-        name = b.get("name", "")
-        plat = b.get("platform", "")
-        url = b.get("url", "")
-        dur_sec = int(b.get("duration_sec") or 0)
+    if not targets:
+        return []
 
-        if plat == "YouTube":
-            text = _fetch_youtube_subs(url)
-            if text:
-                b["transcript"] = text
-                b["transcript_source"] = "yt_sub"
-                logs.append(f"OK transcript:{name}[yt_sub]={len(text)} chars")
-                continue
-            text, reason = _run_route_a_asr(url)
-            if text:
-                b["transcript"] = text
-                b["transcript_source"] = "asr"
-                logs.append(f"OK transcript:{name}[yt->asr]={len(text)} chars")
-            else:
-                logs.append(f"FALLBACK transcript:{name}[meta] (yt_sub=empty, A={reason})")
-            continue
-
-        # Bilibili: Route A (ASR) -> automatic switch to Route B (official sub) -> meta
-        reason_a = "skipped_too_long"
-        if dur_sec == 0 or dur_sec <= config.MAX_TRANSCRIBE_DURATION_SEC:
-            text_a, reason_a = _run_route_a_asr(url)
-            if text_a:
-                b["transcript"] = text_a
-                b["transcript_source"] = "asr"
-                logs.append(f"OK transcript:{name}[A:asr]={len(text_a)} chars")
-                continue
-
-        text_b, reason_b = _run_route_b_bili_sub(str(b.get("bvid") or ""), int(b.get("cid") or 0))
-        if text_b:
-            b["transcript"] = text_b
-            b["transcript_source"] = "bili_sub"
-            logs.append(f"OK transcript:{name}[A({reason_a})->B:bili_sub]={len(text_b)} chars")
-        else:
-            logs.append(f"FALLBACK transcript:{name}[meta] (A={reason_a}, B={reason_b})")
-
+    logs: list[str] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(_transcribe_one, targets))
+    logs.extend(results)
     return logs

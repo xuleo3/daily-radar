@@ -15,7 +15,8 @@ USER_AGENT = (
 REQUEST_TIMEOUT = 12
 BILIBILI_SLEEP_SEC = 0.25
 BLOGGER_RECENT_HOURS = 72
-MAX_VIDEOS_PER_BLOGGER = 2
+BLOGGER_FALLBACK_DAYS = 14
+MAX_VIDEOS_PER_BLOGGER = 6
 
 
 def _google_news_rss(query: str, zh: bool = True) -> str:
@@ -67,19 +68,28 @@ HOTLIST_SOURCES = {
 # 3. Vertical Feeds (Finance, Politics, AI/Tech)
 VERTICAL_FEEDS = {
     "wscn_lives": {
-        "name": "华尔街见闻",
+        "name": "华尔街见闻快讯",
         "url": "https://api-one-wscn.awtmt.com/apiv1/content/lives?channel=global-channel&limit=25",
     },
-    "cls_telegraph": {
-        "name": "财联社电报",
-        "url": "https://newsnow.busiyi.world/api/s?id=cls-telegraph",
+    "wscn_articles": {
+        "name": "华尔街见闻深度",
+        "url": "https://api-one-wscn.awtmt.com/apiv1/content/information-flow?channel=global&accept=article&limit=15",
     },
+    "newsnow": [
+        {"id": "cls-telegraph", "name": "财联社电报", "category": "finance", "limit": 18},
+        {"id": "cls-depth", "name": "财联社深度", "category": "finance", "limit": 12},
+        {"id": "gelonghui", "name": "格隆汇", "category": "finance", "limit": 14},
+        {"id": "jin10", "name": "金十数据", "category": "finance", "limit": 14},
+        {"id": "zaobao", "name": "联合早报", "category": "politics", "limit": 15},
+        {"id": "thepaper", "name": "澎湃新闻", "category": "politics", "limit": 14},
+        {"id": "cankaoxiaoxi", "name": "参考消息", "category": "politics", "limit": 14},
+        {"id": "ithome", "name": "IT之家", "category": "ai_tech", "limit": 15},
+    ],
     "rss": [
-        {"name": "量子位", "url": "https://www.qbitai.com/feed", "category": "ai_tech", "limit": 10},
         {
-            "name": "Google新闻·AI",
-            "url": _google_news_rss("AI大模型 OR DeepSeek OR OpenAI", zh=True),
-            "category": "ai_tech",
+            "name": "Google新闻·宏观财经",
+            "url": _google_news_rss("宏观经济 OR 央行 OR 汇率 OR 人民币 OR 外贸出口 OR 美债 OR 黄金", zh=True),
+            "category": "finance",
             "limit": 10,
         },
         {
@@ -88,6 +98,18 @@ VERTICAL_FEEDS = {
             "category": "politics",
             "limit": 10,
         },
+        {"name": "BBC中文", "url": "https://feeds.bbci.co.uk/zhongwen/simp/rss.xml", "category": "politics", "limit": 10},
+        {"name": "德国之声DW中文", "url": "https://rss.dw.com/xml/rss-chi-all", "category": "politics", "limit": 10},
+        {"name": "量子位", "url": "https://www.qbitai.com/feed", "category": "ai_tech", "limit": 10},
+        {
+            "name": "Google新闻·AI",
+            "url": _google_news_rss("AI大模型 OR DeepSeek OR OpenAI", zh=True),
+            "category": "ai_tech",
+            "limit": 10,
+        },
+        {"name": "TechCrunch AI", "url": "https://techcrunch.com/category/artificial-intelligence/feed/", "category": "ai_tech", "limit": 10},
+        {"name": "The Verge AI", "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", "category": "ai_tech", "limit": 10},
+        {"name": "Hacker News", "url": "https://hnrss.org/frontpage?count=15", "category": "ai_tech", "limit": 12},
     ],
 }
 
@@ -98,6 +120,9 @@ BILIBILI_BLOGGERS = [
     {"name": "张捷财经观察", "mid": 1955809864, "category": "财经金融"},
     {"name": "淘沙博士", "mid": 289706107, "category": "财经金融"},
     {"name": "毒舌的南瓜", "mid": 43219807, "category": "财经金融"},
+    {"name": "金融民工吉胖子", "mid": 301342726, "category": "财经金融"},
+    {"name": "财经丸子妹", "mid": 411182885, "category": "财经金融"},
+    {"name": "吾心心心", "mid": 31816908, "category": "财经金融"},
     # 时政国际
     {"name": "高志凯频道", "mid": 686491999, "category": "时政国际"},
     {"name": "陈平眉山论剑", "mid": 526559715, "category": "时政国际"},
@@ -122,6 +147,15 @@ YOUTUBE_BLOGGERS = [
     {"name": "金融民工吉胖子", "channel_id": "UCLwPgZu1xkkZSEKfI6JDhlQ", "category": "财经金融"},
 ]
 
+WEB_BLOGGERS = [
+    {
+        "name": "口罩哥研报60秒",
+        "query": "口罩哥研报60秒",
+        "category": "财经AI研报",
+        "platform": "研报图文同步",
+    },
+]
+
 # DeepSeek API config (endpoint + model only; key loaded from env)
 DEEPSEEK_API_URL = "https://api.deepseek.com/chat/completions"
 DEEPSEEK_MODEL = "deepseek-chat"
@@ -129,7 +163,7 @@ DEEPSEEK_MAX_TOKENS = 8192
 DEEPSEEK_TEMPERATURE = 0.2
 
 # Video transcript cascade: Route A (ASR) -> Route B (Bilibili official sub) -> Metadata
-MAX_TRANSCRIBE_VIDEOS = 6
+MAX_TRANSCRIBE_VIDEOS = 18
 MAX_TRANSCRIBE_DURATION_SEC = 2400
 TRANSCRIPT_MAX_CHARS = 6000
 GROQ_ASR_URL = "https://api.groq.com/openai/v1/audio/transcriptions"

@@ -22,8 +22,9 @@ def _build_email_html(briefing: dict[str, Any], report_url: str) -> str:
     headlines = "".join(f"<li style='margin:6px 0;'>{_esc(h)}</li>" for h in (briefing.get("headline_summary") or []))
 
     maritime = briefing.get("maritime") or {}
+    maritime_all = (maritime.get("roro_auto") or []) + (maritime.get("freight_carriers") or [])
     maritime_rows = ""
-    for item in (maritime.get("roro_auto") or [])[:5] + (maritime.get("freight_carriers") or [])[:4]:
+    for item in maritime_all:
         detail_html = _esc(item.get("detail") or item.get("summary") or "").replace("\n", "<br>")
         maritime_rows += (
             f"<div style='margin:10px 0;padding:10px 12px;background:#f4f1ea;border-radius:8px;'>"
@@ -34,20 +35,22 @@ def _build_email_html(briefing: dict[str, Any], report_url: str) -> str:
     verticals = briefing.get("verticals") or {}
     vertical_rows = ""
     for label, key in (("💰 财经金融", "finance"), ("🌍 时政国际", "politics"), ("🤖 AI 科技", "ai_tech")):
-        items = (verticals.get(key) or [])[:4]
+        items = verticals.get(key) or []
         if not items:
             continue
-        vertical_rows += f"<h3 style='margin:16px 0 6px;font-size:15px;'>{label}</h3><ul style='padding-left:18px;margin:0;font-size:13.5px;line-height:1.6;'>"
+        vertical_rows += f"<h3 style='margin:16px 0 6px;font-size:15px;'>{label}（{len(items)}条）</h3><ul style='padding-left:18px;margin:0;font-size:13.5px;line-height:1.6;'>"
         for it in items:
-            vertical_rows += f"<li style='margin:5px 0;'><strong>{_esc(it.get('title'))}</strong> — {_esc(it.get('summary'))}</li>"
+            vertical_rows += f"<li style='margin:6px 0;'><strong>{_esc(it.get('title'))}</strong> — {_esc(it.get('summary'))}</li>"
         vertical_rows += "</ul>"
 
+    bloggers_all = briefing.get("bloggers") or []
     blogger_rows = ""
-    for b in (briefing.get("bloggers") or [])[:6]:
+    for b in bloggers_all:
         detail_html = _esc(b.get("detail") or b.get("takeaway") or "").replace("\n", "<br>")
+        fresh_tag = "🆕 " if b.get("is_recent_72h") else ""
         blogger_rows += (
             f"<div style='margin:10px 0;padding:10px 12px;background:#f4f1ea;border-radius:8px;'>"
-            f"<div style='font-weight:700;font-size:14px;margin-bottom:4px;'>{_esc(b.get('name'))} · {_esc(b.get('title'))}</div>"
+            f"<div style='font-weight:700;font-size:14px;margin-bottom:4px;'>{fresh_tag}{_esc(b.get('name'))} · {_esc(b.get('title'))}</div>"
             f"<div style='font-size:13px;line-height:1.65;color:#292524;'>{detail_html}</div></div>"
         )
 
@@ -67,10 +70,10 @@ def _build_email_html(briefing: dict[str, Any], report_url: str) -> str:
   {cta}
   <h3 style="margin:14px 0 6px;font-size:15px;">⚡ 今日核心速览</h3>
   <ul style="padding-left:18px;margin:0;font-size:14px;line-height:1.6;">{headlines}</ul>
-  <h3 style="margin:16px 0 6px;font-size:15px;">🚢 海运与滚装重点（深度解读）</h3>
+  <h3 style="margin:16px 0 6px;font-size:15px;">🚢 海运与滚装重点（{len(maritime_all)}条 · 深度解读）</h3>
   {maritime_rows}
   {vertical_rows}
-  <h3 style="margin:16px 0 6px;font-size:15px;">🎬 关注博主动态（深度拆解）</h3>
+  <h3 style="margin:16px 0 6px;font-size:15px;">🎬 关注博主动态（{len(bloggers_all)}条 · 近72h全量收录）</h3>
   {blogger_rows}
   {cta}
 </div></body></html>"""
