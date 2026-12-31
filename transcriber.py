@@ -39,6 +39,8 @@ _WBI_MIXIN_TAB = [
 ]
 _wbi_cache: str | None = None
 _wbi_lock = threading.Lock()
+_buvid_cache: tuple[str, str] | None = None
+_buvid_lock = threading.Lock()
 
 _SUPPORTED_AUDIO_EXTS = {".mp3", ".m4a", ".wav", ".ogg", ".webm", ".mp4", ".flac"}
 
@@ -218,25 +220,155 @@ def _post_asr_multipart(
     return str(data.get("text") or "").strip()
 
 
-def _run_route_a_asr(url: str) -> tuple[str, str]:
+def _get_bili_buvid() -> tuple[str, str]:
+    global _buvid_cache
+    with _buvid_lock:
+        if _buvid_cache:
+            return _buvid_cache
+    try:
+        req = urllib.request.Request(
+            "https://api.bilibili.com/x/frontend/finger/spi",
+            headers={"User-Agent": config.USER_AGENT},
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        b3 = str((data.get("data") or {}).get("b_3") or "")
+        b4 = str((data.get("data") or {}).get("b_4") or "")
+        if b3:
+            with _buvid_lock:
+                _buvid_cache = (b3, b4)
+            return b3, b4
+    except Exception:
+        pass
+    return "infoc", ""
+
+
+def _download_bili_audio_direct(bvid: str, cid: int, tmpdir: pathlib.Path) -> tuple[pathlib.Path | None, str]:
+    """Fetch smallest DASH audio directly via Bilibili playurl JSON API (no cookies/HTML scraping)."""
+    if not bvid or not cid:
+        return None, "missing_id"
+    b3, b4 = _get_bili_buvid()
+    cookie_str = f"buvid3={b3}; buvid4={b4}" if b4 else f"buvid3={b3}"
+    headers = {
+        "User-Agent": config.USER_AGENT,
+        "Referer": f"https://www.bilibili.com/video/{bvid}",
+        "Cookie": cookie_str,
+    }
+    try:
+        url = f"https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}&qn=16&fnval=16"
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        code = data.get("code")
+        if code != 0:
+            return None, f"playurl_code_{code}"
+        audios = ((data.get("data") or {}).get("dash") or {}).get("audio") or []
+        if not audios:
+            return None, "playurl_no_audio"
+        smallest = sorted(audios, key=lambda a: int(a.get("bandwidth") or 999999999))[0]
+        urls: list[str] = []
+        primary = smallest.get("baseUrl") or smallest.get("base_url") or ""
+        if primary:
+            urls.append(primary)
+        for bu in (smallest.get("backupUrl") or smallest.get("backup_url") or []):
+            if bu and bu not in urls:
+                urls.append(bu)
+        if not urls:
+            return None, "playurl_no_url"
+    except Exception as e:
+        return None, f"playurl_exc:{type(e).__name__}"
+
+    raw_path = tmpdir / "audio.m4s"
+    max_bytes = 30 * 1024 * 1024
+    last_err = "cdn_dl_failed"
+    for aurl in urls:
+        try:
+            dl_req = urllib.request.Request(
+                aurl,
+                headers={"User-Agent": config.USER_AGENT, "Referer": "https://www.bilibili.com/"},
+            )
+            total = 0
+            with urllib.request.urlopen(dl_req, timeout=45) as resp, raw_path.open("wb") as f:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        return None, "audio_too_large"
+                    f.write(chunk)
+            if total > 1024:
+                break
+        except Exception as e:
+            last_err = f"cdn_err:{type(e).__name__}"
+            if raw_path.exists():
+                raw_path.unlink(missing_ok=True)
+    else:
+        return None, last_err
+
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        out_mp3 = tmpdir / "audio_small.mp3"
+        ff_cmd = [
+            ffmpeg, "-y", "-i", str(raw_path),
+            "-ac", "1", "-ar", "16000", "-b:a", "32k",
+            str(out_mp3),
+        ]
+        try:
+            subprocess.run(ff_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, check=False)
+            if out_mp3.exists() and out_mp3.stat().st_size > 1024:
+                if out_mp3.stat().st_size / (1024 * 1024) > 24.5:
+                    return None, "mp3_too_large"
+                return out_mp3, ""
+        except Exception:
+            pass
+
+    size_mb = raw_path.stat().st_size / (1024 * 1024)
+    if size_mb > 24.5:
+        return None, "audio_too_large"
+    m4a_path = tmpdir / "audio.m4a"
+    raw_path.rename(m4a_path)
+    return m4a_path, ""
+
+
+def _run_route_a_asr(url: str, bvid: str = "", cid: int = 0) -> tuple[str, str]:
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
     sf_key = os.environ.get("SILICONFLOW_API_KEY", "").strip()
     if not groq_key and not sf_key:
         return "", "no_asr_key"
-    if not shutil.which("yt-dlp"):
-        return "", "no_ytdlp"
 
     with tempfile.TemporaryDirectory(prefix="radar_asr_") as tmp:
-        audio_path, dl_err = _download_audio(url, pathlib.Path(tmp))
+        tmpdir = pathlib.Path(tmp)
+        audio_path: pathlib.Path | None = None
+        dl_via = "ytdlp"
+        dl_err = ""
+
+        if bvid and cid and "bilibili.com" in url:
+            audio_path, dl_err = _download_bili_audio_direct(bvid, cid, tmpdir)
+            if audio_path:
+                dl_via = "playurl"
+
         if not audio_path:
-            return "", dl_err
+            if shutil.which("yt-dlp"):
+                yt_path, yt_err = _download_audio(url, tmpdir)
+                if yt_path:
+                    audio_path = yt_path
+                    dl_via = "ytdlp"
+                else:
+                    dl_err = f"{dl_err}|{yt_err}" if dl_err else yt_err
+            elif not dl_err:
+                dl_err = "no_ytdlp"
+
+        if not audio_path:
+            return "", dl_err or "audio_dl_failed"
+
         if groq_key:
             try:
                 text = _post_asr_multipart(
                     config.GROQ_ASR_URL, groq_key, config.GROQ_ASR_MODEL, audio_path, language="zh"
                 )
                 if len(text) >= 40:
-                    return _compress_transcript(text), "asr"
+                    return _compress_transcript(text), f"{dl_via}->asr"
             except Exception:
                 pass
         if sf_key:
@@ -245,7 +377,7 @@ def _run_route_a_asr(url: str) -> tuple[str, str]:
                     config.SILICONFLOW_ASR_URL, sf_key, config.SILICONFLOW_ASR_MODEL, audio_path, language=None
                 )
                 if len(text) >= 40:
-                    return _compress_transcript(text), "asr"
+                    return _compress_transcript(text), f"{dl_via}->asr"
             except Exception:
                 pass
     return "", "asr_failed"
@@ -373,16 +505,18 @@ def _transcribe_one(b: dict[str, Any]) -> str:
             return f"OK transcript:{name}[yt->asr]={len(text)} chars"
         return f"FALLBACK transcript:{name}[meta] (yt_sub=empty, A={reason})"
 
-    # Bilibili: Route A (ASR) -> automatic switch to Route B (official sub) -> meta
+    # Bilibili: Route A (direct playurl -> yt-dlp -> ASR) -> Route B (official sub) -> meta
     reason_a = "skipped_too_long"
+    bvid = str(b.get("bvid") or "")
+    cid = int(b.get("cid") or 0)
     if dur_sec == 0 or dur_sec <= config.MAX_TRANSCRIBE_DURATION_SEC:
-        text_a, reason_a = _run_route_a_asr(url)
+        text_a, reason_a = _run_route_a_asr(url, bvid=bvid, cid=cid)
         if text_a:
             b["transcript"] = text_a
             b["transcript_source"] = "asr"
-            return f"OK transcript:{name}[A:asr]={len(text_a)} chars"
+            return f"OK transcript:{name}[A:{reason_a}]={len(text_a)} chars"
 
-    text_b, reason_b = _run_route_b_bili_sub(str(b.get("bvid") or ""), int(b.get("cid") or 0))
+    text_b, reason_b = _run_route_b_bili_sub(bvid, cid)
     if text_b:
         b["transcript"] = text_b
         b["transcript_source"] = "bili_sub"
@@ -391,7 +525,7 @@ def _transcribe_one(b: dict[str, Any]) -> str:
 
 
 def enrich_transcripts(bloggers: list[dict[str, Any]]) -> list[str]:
-    """Enrich ALL recent 72h blogger videos (no per-blogger dedup) via cascade."""
+    """Enrich ALL 24h blogger videos (no per-blogger dedup) via cascade."""
     for b in bloggers:
         b.setdefault("transcript", "")
         b.setdefault("transcript_source", "meta")
@@ -399,14 +533,14 @@ def enrich_transcripts(bloggers: list[dict[str, Any]]) -> list[str]:
     targets = [
         b
         for b in bloggers
-        if b.get("is_recent_72h") and b.get("platform") != "研报图文同步"
+        if b.get("platform") != "研报图文同步"
     ][: config.MAX_TRANSCRIBE_VIDEOS]
 
     if not targets:
         return []
 
     logs: list[str] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         results = list(pool.map(_transcribe_one, targets))
     logs.extend(results)
     return logs

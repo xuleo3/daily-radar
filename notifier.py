@@ -73,7 +73,7 @@ def _build_email_html(briefing: dict[str, Any], report_url: str) -> str:
   <h3 style="margin:16px 0 6px;font-size:15px;">🚢 海运与滚装重点（{len(maritime_all)}条 · 深度解读）</h3>
   {maritime_rows}
   {vertical_rows}
-  <h3 style="margin:16px 0 6px;font-size:15px;">🎬 关注博主动态（{len(bloggers_all)}条 · 近72h全量收录）</h3>
+  <h3 style="margin:16px 0 6px;font-size:15px;">🎬 关注博主动态（{len(bloggers_all)}条 · 近24h全量收录）</h3>
   {blogger_rows}
   {cta}
 </div></body></html>"""

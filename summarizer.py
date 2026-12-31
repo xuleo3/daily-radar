@@ -66,7 +66,7 @@ MARITIME_FREIGHT_PROMPT = """你是一位拥有15年经验的「国际货代、�
 """
 
 FINANCE_SYSTEM_PROMPT = """你是一位资深宏观经济与金融主编，服务于外贸与金融从业者。
-请从多源（华尔街见闻快讯与深度、财联社电报与深度、格隆汇、金十、宏观新闻）中挑选最具价值的 **9 条财经金融新闻**，严格去重并剔除琐碎快讯/股评软文。
+请从多源（华尔街见闻快讯/深度/资讯、财联社电报与深度、格隆汇、金十、MKTNews、FT中文网、宏观与关税外贸新闻）中挑选最具价值的 **10 条财经金融新闻**，严格去重并剔除琐碎快讯/股评软文。
 
 严格要求：
 1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹。
@@ -83,8 +83,8 @@ FINANCE_SYSTEM_PROMPT = """你是一位资深宏观经济与金融主编，服�
 {"finance": [{"id": "f1", "title": "", "summary": "", "detail": "", "impact": ""}]}
 """
 
-POLITICS_SYSTEM_PROMPT = """你是一位资深国际关系与时政主编，擅长综合多方视角（联合早报、澎湃、参考消息、BBC中文、德国之声DW中文、国际新闻）。
-请挑选 **9 条最具地缘/外交/政策价值且主题互不重复的时政国际新闻**，严禁娱乐八卦与空洞通稿。
+POLITICS_SYSTEM_PROMPT = """你是一位资深国际关系与时政主编，擅长综合多方视角（联合早报、澎湃、参考消息、凤凰、卫星通讯社、BBC中文、德国之声DW中文、法广RFI中文、纽约时报中文网、国际新闻）。
+请挑选 **10 条最具地缘/外交/政策价值且主题互不重复的时政国际新闻**，严禁娱乐八卦与空洞通稿。
 
 严格要求：
 1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹。
@@ -102,7 +102,7 @@ POLITICS_SYSTEM_PROMPT = """你是一位资深国际关系与时政主编，擅�
 """
 
 AI_TECH_SYSTEM_PROMPT = """你是一位AI与科技产业资深主编。
-请从量子位、IT之家、TechCrunch AI、The Verge AI、Hacker News、Google新闻AI 中挑选 **9 条最具技术或商业价值的 AI/科技新闻**（英文必须译成地道中文，尽量覆盖大模型、芯片算力、开源工具、Agent 与商业落地，避免纯消费电子小八卦）。
+请从量子位、IT之家、Solidot、TechCrunch AI、The Verge AI、Ars Technica、MIT Tech Review、Hacker News、Google新闻AI/芯片算力 中挑选 **10 条最具技术或商业价值的 AI/科技新闻**（英文必须译成地道中文，尽量覆盖大模型、芯片算力、开源工具、Agent 与商业落地，避免纯消费电子小八卦）。
 
 严格要求：
 1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹。
@@ -334,19 +334,13 @@ def _pack_vertical_balanced(
 
 
 def _select_bloggers_zero_cap(bloggers_all: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Include EVERY 72h item across all bloggers + 1 latest <=14d item per remaining blogger."""
-    cutoff_14d = time.time() - config.BLOGGER_FALLBACK_DAYS * 86400
-    recent_items: list[dict[str, Any]] = []
-    recent_names: set[str] = set()
-    older_by_name: dict[str, dict[str, Any]] = {}
-
-    # Sort newest first; prefer items with transcript on equal timestamp
+    """Strict 24h mode: include EVERY fetched 24h item deduplicated by URL (zero older fallback)."""
     ordered = sorted(
         bloggers_all,
-        key=lambda b: (1 if b.get("is_recent_72h") else 0, int(b.get("pub_ts") or 0), 1 if b.get("transcript") else 0),
+        key=lambda b: (int(b.get("pub_ts") or 0), 1 if b.get("transcript") else 0),
         reverse=True,
     )
-
+    out: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     for b in ordered:
         u = str(b.get("url") or "")
@@ -354,17 +348,8 @@ def _select_bloggers_zero_cap(bloggers_all: list[dict[str, Any]]) -> list[dict[s
             continue
         if u:
             seen_urls.add(u)
-        nm = str(b.get("name") or "")
-        pub_ts = int(b.get("pub_ts") or 0)
-        if b.get("is_recent_72h"):
-            recent_items.append(b)
-            recent_names.add(nm)
-        elif nm not in recent_names and nm not in older_by_name:
-            if not pub_ts or pub_ts >= cutoff_14d:
-                older_by_name[nm] = b
-
-    older_items = sorted(older_by_name.values(), key=lambda b: int(b.get("pub_ts") or 0), reverse=True)
-    return recent_items + older_items
+        out.append(b)
+    return out
 
 
 def _pack_bloggers_all(bloggers_all: list[dict[str, Any]], index_map: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -507,9 +492,9 @@ def summarize(raw: dict[str, Any]) -> dict[str, Any]:
     index_map: dict[str, dict[str, Any]] = {}
 
     roro_packed, freight_packed = _pack_maritime_split(raw.get("maritime", []), index_map)
-    finance_packed = _pack_vertical_balanced(raw.get("verticals", {}).get("finance", []), "f", 40, 8, index_map, max_s=850)
-    politics_packed = _pack_vertical_balanced(raw.get("verticals", {}).get("politics", []), "p", 38, 8, index_map, max_s=850)
-    ai_packed = _pack_vertical_balanced(raw.get("verticals", {}).get("ai_tech", []), "a", 38, 8, index_map, max_s=950)
+    finance_packed = _pack_vertical_balanced(raw.get("verticals", {}).get("finance", []), "f", 48, 8, index_map, max_s=850)
+    politics_packed = _pack_vertical_balanced(raw.get("verticals", {}).get("politics", []), "p", 46, 8, index_map, max_s=850)
+    ai_packed = _pack_vertical_balanced(raw.get("verticals", {}).get("ai_tech", []), "a", 46, 8, index_map, max_s=950)
     bloggers_packed = _pack_bloggers_all(raw.get("bloggers", []), index_map)
 
     blogger_chunks: list[list[dict[str, Any]]] = [
@@ -517,15 +502,15 @@ def summarize(raw: dict[str, Any]) -> dict[str, Any]:
         for i in range(0, len(bloggers_packed), BLOGGER_BATCH_SIZE)
     ]
     print(
-        f"[Summarizer] Zero-cap plan: maritime=6+6, finance=9, politics=9, ai_tech=9, "
+        f"[Summarizer] 24h Zero-cap plan: maritime=6+6, finance=10, politics=10, ai_tech=10, "
         f"bloggers={len(bloggers_packed)} ({len(blogger_chunks)} parallel batches of <={BLOGGER_BATCH_SIZE})"
     )
 
     mr_user = f"日期：{date_str}。选出 6 条滚装船/汽车出口新闻，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(roro_packed, ensure_ascii=False)}"
     mf_user = f"日期：{date_str}。选出 6 条货代/运价/船公司/港口航线新闻，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(freight_packed, ensure_ascii=False)}"
-    f_user = f"日期：{date_str}。选出 9 条高质量财经金融新闻，尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(finance_packed, ensure_ascii=False)}"
-    p_user = f"日期：{date_str}。选出 9 条主题不重复的时政国际新闻，尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(politics_packed, ensure_ascii=False)}"
-    a_user = f"日期：{date_str}。选出 9 条高质量 AI/科技新闻（英文译为中文），尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(ai_packed, ensure_ascii=False)}"
+    f_user = f"日期：{date_str}。选出 10 条高质量财经金融新闻，尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(finance_packed, ensure_ascii=False)}"
+    p_user = f"日期：{date_str}。选出 10 条主题不重复的时政国际新闻，尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(politics_packed, ensure_ascii=False)}"
+    a_user = f"日期：{date_str}。选出 10 条高质量 AI/科技新闻（英文译为中文），尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(ai_packed, ensure_ascii=False)}"
 
     total_p = 0
     total_c = 0

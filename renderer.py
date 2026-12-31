@@ -110,11 +110,7 @@ def _render_bloggers(items: list[dict[str, Any]]) -> str:
             t_label, t_cls = t_map.get(t_src, ("💬 简介与热评", "ts-meta"))
             ext_label, drawer_label = "去观看 ↗", f"打开 {plat} 观看原视频 ↗"
         t_badge_html = f'<span class="t-badge {t_cls}">{t_label}</span>'
-        fresh_html = (
-            '<span class="fresh-badge fresh-new">🆕 72h新更</span>'
-            if b.get("is_recent_72h")
-            else '<span class="fresh-badge fresh-old">📌 近期最新</span>'
-        )
+        fresh_html = '<span class="fresh-badge fresh-new">🆕 24h新更</span>'
         takeaway = _esc(b.get("takeaway", ""))
         detail_html = _render_detail_paragraphs(b.get("detail", "") or b.get("takeaway", ""))
         worth = str(b.get("worth_watching", "了解即可"))
@@ -575,7 +571,7 @@ def build_html(briefing: dict[str, Any], is_archive: bool = False) -> str:
   <section id="bloggers">
     <div class="sec-head">
       <h2>🎬 关注博主最新动态</h2>
-      <span>共 {len(blogger_items)} 条动态 · 近72h全量收录，不设上限</span>
+      <span>共 {len(blogger_items)} 条动态 · 近24h全量收录，自动去重不重复</span>
     </div>
     {bloggers_html}
   </section>
@@ -693,9 +689,40 @@ def render(briefing: dict[str, Any]) -> dict[str, str]:
     entries.sort(key=lambda e: e.get("date", ""), reverse=True)
     archive_index_path.write_text(json.dumps(entries[:60], ensure_ascii=False, indent=2), encoding="utf-8")
 
+    # Persist sent URLs & normalized titles for cross-day deduplication (keep latest 10 dates)
+    hist_path = DOCS_DIR / "sent_history.json"
+    hist: dict[str, dict[str, list[str]]] = {}
+    if hist_path.exists():
+        try:
+            loaded = json.loads(hist_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                hist = loaded
+        except Exception:
+            hist = {}
+
+    def _norm_t(t: Any) -> str:
+        s = re.sub(r"\s*[-|｜_—]\s*[^-|｜_—]{1,18}$", "", str(t or "")).strip()
+        return re.sub(r"[\W_]+", "", s.lower())
+
+    all_sent_items = (
+        list((briefing.get("maritime") or {}).get("roro_auto") or [])
+        + list((briefing.get("maritime") or {}).get("freight_carriers") or [])
+        + list((briefing.get("verticals") or {}).get("finance") or [])
+        + list((briefing.get("verticals") or {}).get("politics") or [])
+        + list((briefing.get("verticals") or {}).get("ai_tech") or [])
+        + list(briefing.get("bloggers") or [])
+    )
+    today_urls = sorted({str(x.get("url") or "").strip() for x in all_sent_items if str(x.get("url") or "").strip()})
+    today_titles = sorted({_norm_t(x.get("title")) for x in all_sent_items if len(_norm_t(x.get("title"))) >= 8})
+    hist[date_str] = {"urls": today_urls, "titles": today_titles}
+    keep_dates = sorted(hist.keys(), reverse=True)[:10]
+    trimmed_hist = {k: hist[k] for k in keep_dates}
+    hist_path.write_text(json.dumps(trimmed_hist, ensure_ascii=False, indent=2), encoding="utf-8")
+
     return {
         "index_html": str(index_html_path),
         "archive_html": str(archive_html_path),
         "latest_json": str(latest_json_path),
         "wechat_preview": str(wechat_preview_path),
+        "sent_history": str(hist_path),
     }

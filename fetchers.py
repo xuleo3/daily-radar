@@ -6,6 +6,7 @@ import datetime as dt
 import email.utils
 import html
 import json
+import pathlib
 import re
 import time
 import urllib.parse
@@ -430,7 +431,7 @@ def fetch_bili_bloggers(bloggers: list[dict[str, Any]]) -> tuple[list[dict[str, 
             matched = [v for v in results if int(v.get("mid") or 0) == mid]
             matched.sort(key=lambda v: int(v.get("pubdate") or 0), reverse=True)
             recent = [v for v in matched if int(v.get("pubdate") or 0) >= cutoff_ts]
-            chosen = recent[: config.MAX_VIDEOS_PER_BLOGGER] if recent else matched[:1]
+            chosen = recent[: config.MAX_VIDEOS_PER_BLOGGER]
             for v in chosen:
                 pub_ts = int(v.get("pubdate") or 0)
                 pub_date = dt.datetime.fromtimestamp(pub_ts, tz=CST).strftime("%Y-%m-%d") if pub_ts else ""
@@ -450,7 +451,8 @@ def fetch_bili_bloggers(bloggers: list[dict[str, Any]]) -> tuple[list[dict[str, 
                         "description": desc,
                         "pub_date": pub_date,
                         "pub_ts": pub_ts,
-                        "is_recent_72h": pub_ts >= cutoff_ts,
+                        "is_recent_24h": True,
+                        "is_recent_72h": True,
                         "play": play,
                         "play_str": _format_play(play),
                         "cid": 0,
@@ -469,15 +471,8 @@ def fetch_bili_bloggers(bloggers: list[dict[str, Any]]) -> tuple[list[dict[str, 
 
     collected.sort(key=lambda x: x.get("pub_ts", 0), reverse=True)
 
-    # Enrich ALL 72h recent videos PLUS 1 newest video of every remaining tracked blogger
-    seen_names: set[str] = set()
-    to_enrich: list[dict[str, Any]] = []
-    for x in collected:
-        nm = x["name"]
-        if x.get("is_recent_72h") or nm not in seen_names:
-            to_enrich.append(x)
-            seen_names.add(nm)
-    for item in to_enrich:
+    # Enrich ALL kept 24h Bilibili videos (cid, duration, desc, tags, pinned, hot comments)
+    for item in collected:
         _enrich_bili_video(item, headers)
         time.sleep(0.12)
 
@@ -490,10 +485,44 @@ def _norm_title(title: str) -> str:
     return t
 
 
+def load_prior_sent_history(today_str: str) -> tuple[set[str], set[str]]:
+    """Load sent URLs and normalized titles from dates strictly prior to today_str."""
+    hist_path = pathlib.Path(__file__).resolve().parent / "docs" / "sent_history.json"
+    if not hist_path.exists():
+        return set(), set()
+    try:
+        data = json.loads(hist_path.read_text(encoding="utf-8"))
+    except Exception:
+        return set(), set()
+    if not isinstance(data, dict):
+        return set(), set()
+    seen_urls: set[str] = set()
+    seen_titles: set[str] = set()
+    for d_key, entry in data.items():
+        if not isinstance(d_key, str) or d_key >= today_str or not isinstance(entry, dict):
+            continue
+        for u in entry.get("urls") or []:
+            if isinstance(u, str) and u.strip():
+                seen_urls.add(u.strip())
+        for t in entry.get("titles") or []:
+            if isinstance(t, str) and len(t.strip()) >= 8:
+                seen_titles.add(t.strip())
+    return seen_urls, seen_titles
+
+
+def _is_already_sent(item: dict[str, Any], prior_urls: set[str], prior_titles: set[str]) -> bool:
+    u = str(item.get("url") or "").strip()
+    if u and u in prior_urls:
+        return True
+    nt = _norm_title(str(item.get("title") or ""))
+    if len(nt) >= 8 and nt in prior_titles:
+        return True
+    return False
+
+
 def fetch_web_bloggers(web_bloggers: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int, int]:
     now_ts = time.time()
-    cutoff_72h = now_ts - config.BLOGGER_RECENT_HOURS * 3600
-    cutoff_fallback = now_ts - config.BLOGGER_FALLBACK_DAYS * 86400
+    cutoff_24h = now_ts - config.BLOGGER_RECENT_HOURS * 3600
     collected: list[dict[str, Any]] = []
     ok_count = 0
     err_count = 0
@@ -512,7 +541,7 @@ def fetch_web_bloggers(web_bloggers: list[dict[str, Any]]) -> tuple[list[dict[st
         kept: list[dict[str, Any]] = []
         for it in items:
             pub_ts = int(it.get("pub_ts") or 0)
-            if pub_ts and pub_ts < cutoff_fallback:
+            if not pub_ts or pub_ts < cutoff_24h:
                 continue
             raw_title = str(it.get("title") or "").strip()
             if "股票期权和价格" in raw_title or str(it.get("source") or "").lower() == "moomoo":
@@ -530,7 +559,8 @@ def fetch_web_bloggers(web_bloggers: list[dict[str, Any]]) -> tuple[list[dict[st
                     "description": it.get("summary", "") or raw_title,
                     "pub_date": it.get("pub_date", ""),
                     "pub_ts": pub_ts,
-                    "is_recent_72h": pub_ts >= cutoff_72h,
+                    "is_recent_24h": True,
+                    "is_recent_72h": True,
                     "play": 0,
                     "play_str": "",
                     "cid": 0,
@@ -571,7 +601,7 @@ def fetch_youtube_bloggers(bloggers: list[dict[str, Any]]) -> tuple[list[dict[st
             err_count += 1
             continue
         recent = [x for x in items if x.get("pub_ts", 0) >= cutoff_ts]
-        chosen = recent[: config.MAX_VIDEOS_PER_BLOGGER] if recent else items[:1]
+        chosen = recent[: config.MAX_VIDEOS_PER_BLOGGER]
         for it in chosen:
             collected.append(
                 {
@@ -582,7 +612,8 @@ def fetch_youtube_bloggers(bloggers: list[dict[str, Any]]) -> tuple[list[dict[st
                     "description": it.get("summary", ""),
                     "pub_date": it.get("pub_date", ""),
                     "pub_ts": int(it.get("pub_ts", 0)),
-                        "is_recent_72h": it.get("pub_ts", 0) >= cutoff_ts,
+                    "is_recent_24h": True,
+                    "is_recent_72h": True,
                         "play": 0,
                         "play_str": "",
                         "cid": 0,
@@ -638,7 +669,12 @@ def _fetch_rss_retry(url: str, source_name: str, limit: int = 10, retries: int =
 
 def collect_all() -> dict[str, Any]:
     now_cst = dt.datetime.now(CST)
-    status: list[str] = []
+    date_str = now_cst.strftime("%Y-%m-%d")
+    now_ts = time.time()
+    news_cutoff = now_ts - config.NEWS_RECENT_HOURS * 3600
+    maritime_fallback_cutoff = now_ts - 48 * 3600
+    prior_urls, prior_titles = load_prior_sent_history(date_str)
+    status: list[str] = [f"OK dedup_prior_history: urls={len(prior_urls)} titles={len(prior_titles)}"]
 
     # 1. Maritime feeds
     maritime_items: list[dict[str, Any]] = []
@@ -715,10 +751,43 @@ def collect_all() -> dict[str, Any]:
             status.append(f"FAIL vertical:{feed['name']} ({type(e).__name__})")
         time.sleep(0.3)
 
-    # 3b. Enrich up to 18 direct maritime/finance/politics/AI articles whose RSS snippet is short
+    # 3b. Cross-day dedup & 30h freshness filter (with 48h fallback ONLY if maritime sub-bucket < 6)
+    maritime_fresh = [
+        x for x in maritime_items
+        if not _is_already_sent(x, prior_urls, prior_titles)
+        and (float(x.get("pub_ts") or 0) == 0.0 or float(x.get("pub_ts") or 0) >= news_cutoff)
+    ]
+    maritime_48h = [
+        x for x in maritime_items
+        if not _is_already_sent(x, prior_urls, prior_titles)
+        and (float(x.get("pub_ts") or 0) == 0.0 or float(x.get("pub_ts") or 0) >= maritime_fallback_cutoff)
+    ]
+    roro_30 = [x for x in maritime_fresh if x.get("bucket") == "roro_auto"]
+    freight_30 = [x for x in maritime_fresh if x.get("bucket") in ("freight", "global")]
+    final_roro = roro_30 if len(roro_30) >= 6 else [x for x in maritime_48h if x.get("bucket") == "roro_auto"]
+    final_freight = freight_30 if len(freight_30) >= 6 else [x for x in maritime_48h if x.get("bucket") in ("freight", "global")]
+    maritime_items = final_roro + final_freight
+
+    def _filter_news(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            x for x in rows
+            if not _is_already_sent(x, prior_urls, prior_titles)
+            and (float(x.get("pub_ts") or 0) == 0.0 or float(x.get("pub_ts") or 0) >= news_cutoff)
+        ]
+
+    vertical_finance = _filter_news(vertical_finance)
+    vertical_politics = _filter_news(vertical_politics)
+    vertical_ai = _filter_news(vertical_ai)
+    status.append(
+        f"OK fresh_30h_after_dedup: maritime={len(maritime_items)} "
+        f"(roro={len(final_roro)}, freight={len(final_freight)}) "
+        f"fin={len(vertical_finance)} pol={len(vertical_politics)} ai={len(vertical_ai)}"
+    )
+
+    # 3c. Enrich up to 24 direct maritime/finance/politics/AI articles whose RSS snippet is short
     enriched_articles = 0
-    for item in maritime_items + vertical_finance[:10] + vertical_politics[:10] + vertical_ai[:12]:
-        if enriched_articles >= 18:
+    for item in maritime_items + vertical_finance[:12] + vertical_politics[:12] + vertical_ai[:14]:
+        if enriched_articles >= 24:
             break
         u = str(item.get("url") or "")
         if "news.google.com" in u or len(str(item.get("summary") or "")) >= 600:
@@ -729,20 +798,22 @@ def collect_all() -> dict[str, Any]:
             enriched_articles += 1
     status.append(f"OK enrich_articles={enriched_articles}")
 
-    # 4. Bloggers (Bilibili -> YouTube -> Web synced mirrors)
+    # 4. Bloggers (Bilibili -> YouTube -> Web synced mirrors, strict 26h window + cross-day dedup)
     bili_updates, bili_ok, bili_err = fetch_bili_bloggers(config.BILIBILI_BLOGGERS)
-    status.append(f"OK bloggers:bilibili={bili_ok}/{len(config.BILIBILI_BLOGGERS)} (err={bili_err}, videos={len(bili_updates)})")
+    status.append(f"OK bloggers:bilibili={bili_ok}/{len(config.BILIBILI_BLOGGERS)} (err={bili_err}, 24h_videos={len(bili_updates)})")
 
     yt_updates, yt_ok, yt_err = fetch_youtube_bloggers(config.YOUTUBE_BLOGGERS)
-    status.append(f"OK bloggers:youtube={yt_ok}/{len(config.YOUTUBE_BLOGGERS)} (err={yt_err}, videos={len(yt_updates)})")
+    status.append(f"OK bloggers:youtube={yt_ok}/{len(config.YOUTUBE_BLOGGERS)} (err={yt_err}, 24h_videos={len(yt_updates)})")
 
     web_updates, web_ok, web_err = fetch_web_bloggers(config.WEB_BLOGGERS)
-    status.append(f"OK bloggers:web={web_ok}/{len(config.WEB_BLOGGERS)} (err={web_err}, items={len(web_updates)})")
+    status.append(f"OK bloggers:web={web_ok}/{len(config.WEB_BLOGGERS)} (err={web_err}, 24h_items={len(web_updates)})")
 
-    # Deduplicate same (blogger name, normalized title), preferring Bilibili over YouTube/web
+    # Deduplicate same (blogger name, normalized title) & exclude anything already sent on prior days
     deduped_bloggers: list[dict[str, Any]] = []
     seen_b_keys: set[tuple[str, str]] = set()
     for item in bili_updates + yt_updates + web_updates:
+        if _is_already_sent(item, prior_urls, prior_titles):
+            continue
         key = (str(item.get("name") or ""), _norm_title(str(item.get("title") or "")))
         if key[1] and key in seen_b_keys:
             continue
@@ -751,10 +822,11 @@ def collect_all() -> dict[str, Any]:
         deduped_bloggers.append(item)
 
     all_blogger_updates = sorted(deduped_bloggers, key=lambda x: x.get("pub_ts", 0), reverse=True)
+    status.append(f"OK bloggers_24h_after_dedup={len(all_blogger_updates)}")
 
     return {
         "generated_at": now_cst.strftime("%Y-%m-%d %H:%M CST"),
-        "date_str": now_cst.strftime("%Y-%m-%d"),
+        "date_str": date_str,
         "maritime": maritime_items,
         "maritime_ok": maritime_ok,
         "verticals": {

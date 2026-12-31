@@ -14,8 +14,8 @@ USER_AGENT = (
 
 REQUEST_TIMEOUT = 12
 BILIBILI_SLEEP_SEC = 0.25
-BLOGGER_RECENT_HOURS = 72
-BLOGGER_FALLBACK_DAYS = 14
+BLOGGER_RECENT_HOURS = 26
+NEWS_RECENT_HOURS = 30
 MAX_VIDEOS_PER_BLOGGER = 6
 
 
@@ -30,10 +30,18 @@ def _google_news_rss(query: str, zh: bool = True) -> str:
 MARITIME_FEEDS = [
     {"name": "Splash247", "url": "https://splash247.com/feed/", "bucket": "global", "limit": 10},
     {"name": "gCaptain", "url": "https://gcaptain.com/feed/", "bucket": "global", "limit": 10},
+    {"name": "Seatrade Maritime", "url": "https://www.seatrade-maritime.com/rss.xml", "bucket": "global", "limit": 10},
     {"name": "The Loadstar", "url": "https://theloadstar.com/feed/", "bucket": "freight", "limit": 10},
+    {"name": "Container News", "url": "https://container-news.com/feed/", "bucket": "freight", "limit": 10},
     {
         "name": "Google新闻·滚装船与汽车出口",
         "url": _google_news_rss("滚装船 OR 汽车出口 海运 OR 汽车滚装船 OR PCTC", zh=True),
+        "bucket": "roro_auto",
+        "limit": 12,
+    },
+    {
+        "name": "Google新闻·汽车出海",
+        "url": _google_news_rss("中国汽车出口 OR 汽车出海 OR 比亚迪 滚装船 OR 奇瑞 出口", zh=True),
         "bucket": "roro_auto",
         "limit": 12,
     },
@@ -80,10 +88,15 @@ VERTICAL_FEEDS = {
         {"id": "cls-depth", "name": "财联社深度", "category": "finance", "limit": 12},
         {"id": "gelonghui", "name": "格隆汇", "category": "finance", "limit": 14},
         {"id": "jin10", "name": "金十数据", "category": "finance", "limit": 14},
+        {"id": "mktnews-flash", "name": "MKTNews快讯", "category": "finance", "limit": 16},
+        {"id": "wallstreetcn-news", "name": "华尔街见闻资讯", "category": "finance", "limit": 16},
         {"id": "zaobao", "name": "联合早报", "category": "politics", "limit": 15},
         {"id": "thepaper", "name": "澎湃新闻", "category": "politics", "limit": 14},
         {"id": "cankaoxiaoxi", "name": "参考消息", "category": "politics", "limit": 14},
+        {"id": "ifeng", "name": "凤凰热点", "category": "politics", "limit": 12},
+        {"id": "sputniknewscn", "name": "卫星通讯社", "category": "politics", "limit": 14},
         {"id": "ithome", "name": "IT之家", "category": "ai_tech", "limit": 15},
+        {"id": "solidot", "name": "Solidot科技", "category": "ai_tech", "limit": 14},
     ],
     "rss": [
         {
@@ -93,6 +106,13 @@ VERTICAL_FEEDS = {
             "limit": 10,
         },
         {
+            "name": "Google新闻·关税外贸与美联储",
+            "url": _google_news_rss("关税 OR 贸易战 OR 进出口 OR 美联储 OR 降息", zh=True),
+            "category": "finance",
+            "limit": 10,
+        },
+        {"name": "FT中文网", "url": "https://www.ftchinese.com/rss/news", "category": "finance", "limit": 10},
+        {
             "name": "Google新闻·时政国际",
             "url": _google_news_rss("中美关系 OR 国际局势 OR 地缘政治", zh=True),
             "category": "politics",
@@ -100,6 +120,8 @@ VERTICAL_FEEDS = {
         },
         {"name": "BBC中文", "url": "https://feeds.bbci.co.uk/zhongwen/simp/rss.xml", "category": "politics", "limit": 10},
         {"name": "德国之声DW中文", "url": "https://rss.dw.com/xml/rss-chi-all", "category": "politics", "limit": 10},
+        {"name": "法广RFI中文", "url": "https://www.rfi.fr/cn/rss", "category": "politics", "limit": 10},
+        {"name": "纽约时报中文网", "url": "https://cn.nytimes.com/rss/", "category": "politics", "limit": 10},
         {"name": "量子位", "url": "https://www.qbitai.com/feed", "category": "ai_tech", "limit": 10},
         {
             "name": "Google新闻·AI",
@@ -107,8 +129,16 @@ VERTICAL_FEEDS = {
             "category": "ai_tech",
             "limit": 10,
         },
+        {
+            "name": "Google新闻·芯片算力与Agent",
+            "url": _google_news_rss("英伟达 OR 算力芯片 OR AI Agent OR Claude OR Gemini", zh=True),
+            "category": "ai_tech",
+            "limit": 10,
+        },
         {"name": "TechCrunch AI", "url": "https://techcrunch.com/category/artificial-intelligence/feed/", "category": "ai_tech", "limit": 10},
         {"name": "The Verge AI", "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", "category": "ai_tech", "limit": 10},
+        {"name": "Ars Technica", "url": "https://feeds.arstechnica.com/arstechnica/technology-lab", "category": "ai_tech", "limit": 10},
+        {"name": "MIT Technology Review", "url": "https://www.technologyreview.com/feed/", "category": "ai_tech", "limit": 10},
         {"name": "Hacker News", "url": "https://hnrss.org/frontpage?count=15", "category": "ai_tech", "limit": 12},
     ],
 }
@@ -163,7 +193,7 @@ DEEPSEEK_MAX_TOKENS = 8192
 DEEPSEEK_TEMPERATURE = 0.2
 
 # Video transcript cascade: Route A (ASR) -> Route B (Bilibili official sub) -> Metadata
-MAX_TRANSCRIBE_VIDEOS = 18
+MAX_TRANSCRIBE_VIDEOS = 25
 MAX_TRANSCRIBE_DURATION_SEC = 2400
 TRANSCRIPT_MAX_CHARS = 6000
 GROQ_ASR_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
