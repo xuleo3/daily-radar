@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -243,8 +244,16 @@ def _get_bili_buvid() -> tuple[str, str]:
     return "infoc", ""
 
 
+_BILI_UPOS_MIRRORS = (
+    "upos-sz-mirrorcoso1.bilivideo.com",
+    "upos-sz-mirrorcos.bilivideo.com",
+    "upos-sz-mirrorhw.bilivideo.com",
+    "upos-sz-mirrorali.bilivideo.com",
+)
+
+
 def _download_bili_audio_direct(bvid: str, cid: int, tmpdir: pathlib.Path) -> tuple[pathlib.Path | None, str]:
-    """Fetch smallest DASH audio directly via Bilibili playurl JSON API (no cookies/HTML scraping)."""
+    """Fetch smallest DASH audio (or progressive durl fallback) via Bilibili playurl JSON API."""
     if not bvid or not cid:
         return None, "missing_id"
     b3, b4 = _get_bili_buvid()
@@ -254,38 +263,67 @@ def _download_bili_audio_direct(bvid: str, cid: int, tmpdir: pathlib.Path) -> tu
         "Referer": f"https://www.bilibili.com/video/{bvid}",
         "Cookie": cookie_str,
     }
+    raw_urls: list[str] = []
     try:
-        url = f"https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}&qn=16&fnval=16"
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        code = data.get("code")
-        if code != 0:
-            return None, f"playurl_code_{code}"
-        audios = ((data.get("data") or {}).get("dash") or {}).get("audio") or []
-        if not audios:
+        for fnval in (16, 0):
+            url = f"https://api.bilibili.com/x/player/playurl?bvid={bvid}&cid={cid}&qn=16&fnval={fnval}"
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            code = data.get("code")
+            if code != 0:
+                if fnval == 16:
+                    continue
+                return None, f"playurl_code_{code}"
+            pdata = data.get("data") or {}
+            audios = (pdata.get("dash") or {}).get("audio") or []
+            if audios:
+                smallest = sorted(audios, key=lambda a: int(a.get("bandwidth") or 999999999))[0]
+                primary = smallest.get("baseUrl") or smallest.get("base_url") or ""
+                if primary:
+                    raw_urls.append(primary)
+                for bu in (smallest.get("backupUrl") or smallest.get("backup_url") or []):
+                    if bu and bu not in raw_urls:
+                        raw_urls.append(bu)
+                break
+            durls = pdata.get("durl") or []
+            if durls:
+                primary = durls[0].get("url") or ""
+                if primary:
+                    raw_urls.append(primary)
+                for bu in (durls[0].get("backup_url") or []):
+                    if bu and bu not in raw_urls:
+                        raw_urls.append(bu)
+                break
+        if not raw_urls:
             return None, "playurl_no_audio"
-        smallest = sorted(audios, key=lambda a: int(a.get("bandwidth") or 999999999))[0]
-        urls: list[str] = []
-        primary = smallest.get("baseUrl") or smallest.get("base_url") or ""
-        if primary:
-            urls.append(primary)
-        for bu in (smallest.get("backupUrl") or smallest.get("backup_url") or []):
-            if bu and bu not in urls:
-                urls.append(bu)
-        if not urls:
-            return None, "playurl_no_url"
     except Exception as e:
         return None, f"playurl_exc:{type(e).__name__}"
 
+    # Prefer official UPOS mirrors over PCDN (mcdn/edge.mountaintoys) which 403 on cloud IPs
+    urls: list[str] = []
+    base_for_mirror = raw_urls[-1]
+    parsed_base = urllib.parse.urlparse(base_for_mirror)
+    for mirror in _BILI_UPOS_MIRRORS:
+        swapped = parsed_base._replace(netloc=mirror).geturl()
+        if swapped not in urls:
+            urls.append(swapped)
+    for u in raw_urls:
+        if u not in urls:
+            urls.append(u)
+
     raw_path = tmpdir / "audio.m4s"
-    max_bytes = 30 * 1024 * 1024
+    max_bytes = 35 * 1024 * 1024
     last_err = "cdn_dl_failed"
     for aurl in urls:
         try:
             dl_req = urllib.request.Request(
                 aurl,
-                headers={"User-Agent": config.USER_AGENT, "Referer": "https://www.bilibili.com/"},
+                headers={
+                    "User-Agent": config.USER_AGENT,
+                    "Referer": "https://www.bilibili.com/",
+                    "Origin": "https://www.bilibili.com",
+                },
             )
             total = 0
             with urllib.request.urlopen(dl_req, timeout=45) as resp, raw_path.open("wb") as f:
@@ -299,6 +337,10 @@ def _download_bili_audio_direct(bvid: str, cid: int, tmpdir: pathlib.Path) -> tu
                     f.write(chunk)
             if total > 1024:
                 break
+        except urllib.error.HTTPError as e:
+            last_err = f"cdn_err:HTTP_{e.code}"
+            if raw_path.exists():
+                raw_path.unlink(missing_ok=True)
         except Exception as e:
             last_err = f"cdn_err:{type(e).__name__}"
             if raw_path.exists():
@@ -311,7 +353,7 @@ def _download_bili_audio_direct(bvid: str, cid: int, tmpdir: pathlib.Path) -> tu
         out_mp3 = tmpdir / "audio_small.mp3"
         ff_cmd = [
             ffmpeg, "-y", "-i", str(raw_path),
-            "-ac", "1", "-ar", "16000", "-b:a", "32k",
+            "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k",
             str(out_mp3),
         ]
         try:

@@ -27,7 +27,7 @@ MARITIME_RORO_PROMPT = """你是一位拥有15年经验的「滚装船（PCTC/Ro
 请从输入候选新闻中挑选 **6 条** 最具行业价值的滚装船/汽车出口/整车海运新闻，提纯为 JSON。
 
 严格要求：
-1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹。
+1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹；正文一律使用中文引号「」或“”，切勿在 JSON 字符串值内部出现未转义的英文双引号。
 2. 所有英文条目必须翻译并提炼为地道中文专业表达。
 3. 只返回条目短编号 `id`（不要输出 URL，程序会自动回填真实链接与来源）。
 4. 每条必须包含：
@@ -48,7 +48,7 @@ MARITIME_FREIGHT_PROMPT = """你是一位拥有15年经验的「国际货代、�
 请从输入候选新闻中挑选 **6 条** 最具实务价值的货代/运价/船公司/航线港口新闻，提纯为 JSON。
 
 严格要求：
-1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹。
+1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹；正文一律使用中文引号「」或“”，切勿在 JSON 字符串值内部出现未转义的英文双引号。
 2. 所有英文条目必须翻译并提炼为地道中文专业表达。
 3. 只返回条目短编号 `id`（不要输出 URL，程序会自动回填真实链接与来源）。
 4. 每条必须包含：
@@ -66,10 +66,10 @@ MARITIME_FREIGHT_PROMPT = """你是一位拥有15年经验的「国际货代、�
 """
 
 FINANCE_SYSTEM_PROMPT = """你是一位资深宏观经济与金融主编，服务于外贸与金融从业者。
-请从多源（华尔街见闻快讯/深度/资讯、财联社电报与深度、格隆汇、金十、MKTNews、FT中文网、宏观与关税外贸新闻）中挑选最具价值的 **10 条财经金融新闻**，严格去重并剔除琐碎快讯/股评软文。
+请从多源（华尔街见闻快讯/深度/资讯、财联社电报与深度、格隆汇、金十、MKTNews、FT中文网、宏观与关税外贸新闻）中挑选最具价值的 **5 条财经金融新闻**，严格去重并剔除琐碎快讯/股评软文。
 
 严格要求：
-1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹。
+1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹；正文一律使用中文引号「」或“”，切勿在 JSON 字符串值内部出现未转义的英文双引号。
 2. 只返回条目短编号 `id`（不要输出 URL）。
 3. 每条必须包含：
    - `title`：精炼中文标题
@@ -84,10 +84,10 @@ FINANCE_SYSTEM_PROMPT = """你是一位资深宏观经济与金融主编，服�
 """
 
 POLITICS_SYSTEM_PROMPT = """你是一位资深国际关系与时政主编，擅长综合多方视角（联合早报、澎湃、参考消息、凤凰、卫星通讯社、BBC中文、德国之声DW中文、法广RFI中文、纽约时报中文网、国际新闻）。
-请挑选 **10 条最具地缘/外交/政策价值且主题互不重复的时政国际新闻**，严禁娱乐八卦与空洞通稿。
+请挑选 **5 条最具地缘/外交/政策价值且主题互不重复的时政国际新闻**，严禁娱乐八卦与空洞通稿。
 
 严格要求：
-1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹。
+1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹；正文一律使用中文引号「」或“”，切勿在 JSON 字符串值内部出现未转义的英文双引号。
 2. 只返回条目短编号 `id`（不要输出 URL）。
 3. 每条必须包含：
    - `title`：客观克制的精炼中文标题
@@ -102,10 +102,10 @@ POLITICS_SYSTEM_PROMPT = """你是一位资深国际关系与时政主编，擅�
 """
 
 AI_TECH_SYSTEM_PROMPT = """你是一位AI与科技产业资深主编。
-请从量子位、IT之家、Solidot、TechCrunch AI、The Verge AI、Ars Technica、MIT Tech Review、Hacker News、Google新闻AI/芯片算力 中挑选 **10 条最具技术或商业价值的 AI/科技新闻**（英文必须译成地道中文，尽量覆盖大模型、芯片算力、开源工具、Agent 与商业落地，避免纯消费电子小八卦）。
+请从量子位、IT之家、Solidot、TechCrunch AI、The Verge AI、Ars Technica、MIT Tech Review、Hacker News、Google新闻AI/芯片算力 中挑选 **5 条最具技术或商业价值的 AI/科技新闻**（英文必须译成地道中文，尽量覆盖大模型、芯片算力、开源工具、Agent 与商业落地，避免纯消费电子小八卦）。
 
 严格要求：
-1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹。
+1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹；正文一律使用中文引号「」或“”，切勿在 JSON 字符串值内部出现未转义的英文双引号。
 2. 只返回条目短编号 `id`（不要输出 URL）。
 3. 每条必须包含：
    - `title`：精炼中文标题
@@ -122,7 +122,7 @@ AI_TECH_SYSTEM_PROMPT = """你是一位AI与科技产业资深主编。
 BLOGGERS_SYSTEM_PROMPT = """你是一位极其挑剔的「深度内容省流主编」。你的任务是把用户关注的博主每一条更新拆解成真正能替代刷视频/翻研报的深度卡片。
 
 严格要求：
-1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹。
+1. 只输出合法 JSON 对象，不要 Markdown 代码块包裹；正文一律使用中文引号「」或“”，切勿在 JSON 字符串值内部出现未转义的英文双引号。
 2. 只返回条目短编号 `id`（不要输出 URL）。
 3. **输入多少条，就必须完整输出多少条！严禁遗漏、严禁自行删减、严禁合并同博主的多个条目！**
 4. 每条必须提供：
@@ -502,45 +502,90 @@ def summarize(raw: dict[str, Any]) -> dict[str, Any]:
         for i in range(0, len(bloggers_packed), BLOGGER_BATCH_SIZE)
     ]
     print(
-        f"[Summarizer] 24h Zero-cap plan: maritime=6+6, finance=10, politics=10, ai_tech=10, "
+        f"[Summarizer] 24h Zero-cap plan: maritime=6+6, finance=5+5, politics=5+5, ai_tech=5+5, "
         f"bloggers={len(bloggers_packed)} ({len(blogger_chunks)} parallel batches of <={BLOGGER_BATCH_SIZE})"
     )
 
-    mr_user = f"日期：{date_str}。选出 6 条滚装船/汽车出口新闻，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(roro_packed, ensure_ascii=False)}"
-    mf_user = f"日期：{date_str}。选出 6 条货代/运价/船公司/港口航线新闻，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(freight_packed, ensure_ascii=False)}"
-    f_user = f"日期：{date_str}。选出 10 条高质量财经金融新闻，尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(finance_packed, ensure_ascii=False)}"
-    p_user = f"日期：{date_str}。选出 10 条主题不重复的时政国际新闻，尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(politics_packed, ensure_ascii=False)}"
-    a_user = f"日期：{date_str}。选出 10 条高质量 AI/科技新闻（英文译为中文），尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构：\n{json.dumps(ai_packed, ensure_ascii=False)}"
+    def _safe_news_batch(fut: concurrent.futures.Future, key: str, label: str, fallback_packed: list[dict[str, str]]) -> tuple[list[dict[str, Any]], int, int]:
+        try:
+            parsed, pt, ct = fut.result()
+            return list(parsed.get(key) or []), pt, ct
+        except Exception as e:
+            print(f"[DeepSeek:{label}] FAILED after retries ({type(e).__name__}), keeping raw fallback for batch")
+            fb = []
+            for item in fallback_packed[:5]:
+                s = str(item.get("s") or item.get("t") or "").strip()
+                fb.append(
+                    {
+                        "id": item.get("id", ""),
+                        "title": str(item.get("t") or "").strip(),
+                        "summary": (s[:45] + "…") if len(s) > 45 else s,
+                        "detail": s or "（该批次AI提纯临时失败，已保留原文摘要，请点击查看原文。）",
+                        "impact": "",
+                    }
+                )
+            return fb, 0, 0
+
+    def _dedup_news(items: list[dict[str, str]]) -> list[dict[str, str]]:
+        out: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for it in items:
+            k = str(it.get("url") or it.get("title") or "").strip()
+            if k and k in seen:
+                continue
+            if k:
+                seen.add(k)
+            out.append(it)
+        return out
+
+    fin_1, fin_2 = finance_packed[0::2], finance_packed[1::2]
+    pol_1, pol_2 = politics_packed[0::2], politics_packed[1::2]
+    ai_1, ai_2 = ai_packed[0::2], ai_packed[1::2]
+
+    mr_user = f"日期：{date_str}。选出 6 条滚装船/汽车出口新闻，每条 detail 严格 400～700 字，4段结构，正文使用中文引号：\n{json.dumps(roro_packed, ensure_ascii=False)}"
+    mf_user = f"日期：{date_str}。选出 6 条货代/运价/船公司/港口航线新闻，每条 detail 严格 400～700 字，4段结构，正文使用中文引号：\n{json.dumps(freight_packed, ensure_ascii=False)}"
+    f1_user = f"日期：{date_str}。选出 5 条高质量财经金融新闻，尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构，正文使用中文引号：\n{json.dumps(fin_1, ensure_ascii=False)}"
+    f2_user = f"日期：{date_str}。选出 5 条高质量财经金融新闻，尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构，正文使用中文引号：\n{json.dumps(fin_2, ensure_ascii=False)}"
+    p1_user = f"日期：{date_str}。选出 5 条主题不重复的时政国际新闻，尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构，正文使用中文引号：\n{json.dumps(pol_1, ensure_ascii=False)}"
+    p2_user = f"日期：{date_str}。选出 5 条主题不重复的时政国际新闻，尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构，正文使用中文引号：\n{json.dumps(pol_2, ensure_ascii=False)}"
+    a1_user = f"日期：{date_str}。选出 5 条高质量 AI/科技新闻（英文译为中文），尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构，正文使用中文引号：\n{json.dumps(ai_1, ensure_ascii=False)}"
+    a2_user = f"日期：{date_str}。选出 5 条高质量 AI/科技新闻（英文译为中文），尽量覆盖不同来源，每条 detail 严格 400～700 字，4段结构，正文使用中文引号：\n{json.dumps(ai_2, ensure_ascii=False)}"
 
     total_p = 0
     total_c = 0
     blogger_futures = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         f_mr = pool.submit(_call_deepseek, api_key, MARITIME_RORO_PROMPT, mr_user, "maritime_roro")
         f_mf = pool.submit(_call_deepseek, api_key, MARITIME_FREIGHT_PROMPT, mf_user, "maritime_freight")
-        ff = pool.submit(_call_deepseek, api_key, FINANCE_SYSTEM_PROMPT, f_user, "finance")
-        fp = pool.submit(_call_deepseek, api_key, POLITICS_SYSTEM_PROMPT, p_user, "politics")
-        fa = pool.submit(_call_deepseek, api_key, AI_TECH_SYSTEM_PROMPT, a_user, "ai_tech")
+        ff1 = pool.submit(_call_deepseek, api_key, FINANCE_SYSTEM_PROMPT, f1_user, "finance_1/2")
+        ff2 = pool.submit(_call_deepseek, api_key, FINANCE_SYSTEM_PROMPT, f2_user, "finance_2/2")
+        fp1 = pool.submit(_call_deepseek, api_key, POLITICS_SYSTEM_PROMPT, p1_user, "politics_1/2")
+        fp2 = pool.submit(_call_deepseek, api_key, POLITICS_SYSTEM_PROMPT, p2_user, "politics_2/2")
+        fa1 = pool.submit(_call_deepseek, api_key, AI_TECH_SYSTEM_PROMPT, a1_user, "ai_tech_1/2")
+        fa2 = pool.submit(_call_deepseek, api_key, AI_TECH_SYSTEM_PROMPT, a2_user, "ai_tech_2/2")
 
         for ci, chunk in enumerate(blogger_chunks, 1):
             b_user = (
                 f"日期：{date_str}。本批次共 {len(chunk)} 条博主更新，"
-                f"必须全部拆解并返回这 {len(chunk)} 条（严禁遗漏或合并！），每条 detail 严格 400～650 字，4段结构：\n"
+                f"必须全部拆解并返回这 {len(chunk)} 条（严禁遗漏或合并！），每条 detail 严格 400～650 字，4段结构，正文使用中文引号：\n"
                 f"{json.dumps(chunk, ensure_ascii=False)}"
             )
             blogger_futures.append(
                 pool.submit(_call_deepseek, api_key, BLOGGERS_SYSTEM_PROMPT, b_user, f"bloggers_{ci}/{len(blogger_chunks)}")
             )
 
-        mr_parsed, mrp, mrc = f_mr.result()
-        mf_parsed, mfp, mfc = f_mf.result()
-        f_parsed, fp_t, fc_t = ff.result()
-        p_parsed, pp_t, pc_t = fp.result()
-        a_parsed, ap_t, ac_t = fa.result()
+        mr_items, mrp, mrc = _safe_news_batch(f_mr, "roro_auto", "maritime_roro", roro_packed)
+        mf_items, mfp, mfc = _safe_news_batch(f_mf, "freight_carriers", "maritime_freight", freight_packed)
+        f1_items, f1p, f1c = _safe_news_batch(ff1, "finance", "finance_1/2", fin_1)
+        f2_items, f2p, f2c = _safe_news_batch(ff2, "finance", "finance_2/2", fin_2)
+        p1_items, p1p, p1c = _safe_news_batch(fp1, "politics", "politics_1/2", pol_1)
+        p2_items, p2p, p2c = _safe_news_batch(fp2, "politics", "politics_2/2", pol_2)
+        a1_items, a1p, a1c = _safe_news_batch(fa1, "ai_tech", "ai_tech_1/2", ai_1)
+        a2_items, a2p, a2c = _safe_news_batch(fa2, "ai_tech", "ai_tech_2/2", ai_2)
 
         raw_bloggers_merged: list[dict[str, Any]] = []
-        total_p += mrp + mfp + fp_t + pp_t + ap_t
-        total_c += mrc + mfc + fc_t + pc_t + ac_t
+        total_p += mrp + mfp + f1p + f2p + p1p + p2p + a1p + a2p
+        total_c += mrc + mfc + f1c + f2c + p1c + p2c + a1c + a2c
         for ci, bf in enumerate(blogger_futures, 1):
             try:
                 b_parsed, bp_t, bc_t = bf.result()
@@ -563,12 +608,12 @@ def summarize(raw: dict[str, Any]) -> dict[str, Any]:
                     )
 
     maritime_hydrated = {
-        "roro_auto": _hydrate_news(mr_parsed.get("roro_auto") or [], index_map),
-        "freight_carriers": _hydrate_news(mf_parsed.get("freight_carriers") or [], index_map),
+        "roro_auto": _dedup_news(_hydrate_news(mr_items, index_map)),
+        "freight_carriers": _dedup_news(_hydrate_news(mf_items, index_map)),
     }
-    finance_hydrated = _hydrate_news(f_parsed.get("finance") or [], index_map)
-    politics_hydrated = _hydrate_news(p_parsed.get("politics") or [], index_map)
-    ai_hydrated = _hydrate_news(a_parsed.get("ai_tech") or [], index_map)
+    finance_hydrated = _dedup_news(_hydrate_news(f1_items + f2_items, index_map))
+    politics_hydrated = _dedup_news(_hydrate_news(p1_items + p2_items, index_map))
+    ai_hydrated = _dedup_news(_hydrate_news(a1_items + a2_items, index_map))
     bloggers_hydrated = _hydrate_bloggers(raw_bloggers_merged, index_map)
 
     digest_input = {
