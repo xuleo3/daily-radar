@@ -592,7 +592,7 @@ def build_html(briefing: dict[str, Any], is_archive: bool = False) -> str:
 
   <footer>
     <span>Daily Radar · 自动聚合生成，新闻版权归原媒体与创作者所有</span>
-    <span>每天北京时间 07:17 云端自动更新（三档错峰兜底 · DeepSeek 半价时段）</span>
+    <span>每天北京时间 07:30 云端自动更新（cron-job.org 准点触发 · DeepSeek 半价时段）</span>
   </footer>
 </div>
 
